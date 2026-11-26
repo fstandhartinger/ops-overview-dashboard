@@ -1,0 +1,54 @@
+/* Geschäftsstatistik — nutzt nur Variablen und Klassen aus style.css (Cockpit v2). Kein Inline-Style nötig (CSP). */
+.bs-root{scroll-margin-top:110px;display:flex;flex-direction:column;gap:22px;min-width:0}
+@media (min-width:1024px){.bs-root{gap:28px}}
+
+/* Zeitraum-Steuerung je Abschnitt */
+.bs-controls{margin-bottom:10px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 10px;border:1px solid var(--ring);border-radius:var(--r);background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:saturate(1.4) blur(8px);-webkit-backdrop-filter:saturate(1.4) blur(8px)}
+.bs-lbl{font-size:12.5px;color:var(--ink-2);font-weight:560}
+.bs-hint{font-size:12px}
+.bs-seg{display:inline-flex;flex-wrap:wrap;gap:4px}
+.bs-seg button,.bs-pick{font:inherit;cursor:pointer}
+.bs-seg button{min-height:32px;min-width:40px;padding:4px 10px;border-radius:999px;border:1px solid var(--ring);background:var(--surface);color:var(--ink-2);font-size:13px;font-variant-numeric:tabular-nums}
+.bs-seg button:hover{color:var(--ink);background:var(--surface-2)}
+.bs-seg button[aria-pressed="true"]{background:var(--s1-wash);border-color:var(--s1);color:var(--ink);font-weight:650}
+.bs-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 10px}
+.bs-field{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-2);min-width:0}
+.bs-field select{font:inherit;font-size:13px;color:var(--ink);background:var(--surface);border:1px solid var(--ring);border-radius:10px;padding:6px 8px;min-height:32px;max-width:min(260px,62vw)}
+.bs-field select:hover{background:var(--surface-2)}
+
+/* auswählbare Tabellenzeilen (Modell / Knoten) */
+.bs-pick{background:none;border:0;padding:2px 0;margin:0;color:var(--ink);text-align:left;text-decoration:underline dotted var(--axis);text-underline-offset:3px;border-radius:6px;overflow-wrap:anywhere}
+.bs-pick:hover{text-decoration-color:var(--ink)}
+.bs-pick[aria-pressed="true"]{font-weight:650;text-decoration:none;box-shadow:inset 0 -2px 0 var(--s1)}
+.bs-tbl td .legend{display:inline-flex;margin:0 6px 0 0;vertical-align:middle}
+.bs-tbl td .small{display:block}
+.bs-tbl td.r .small{text-align:right}
+.bs-tbl .bs-err,.bs-err{color:var(--bad-ink)}
+
+/* Hinweise */
+.bs-note{margin:8px 0 0;font-size:12px;color:var(--muted)}
+.bs-note:first-child{margin-top:0}
+.card .bs-note+.legend,.card .bs-note+.chart{margin-top:8px}
+.bs-help{font-size:13px;color:var(--ink-2)}
+.bs-help p{margin:6px 0}
+
+/* Funnel (baut auf .rl auf) */
+.bs-fun li.bs-grp{display:block;padding:12px 0 4px;border-bottom:0;font-size:13px}
+.bs-fun li.bs-grp:first-child{padding-top:0}
+.bs-fun li.bs-step{padding:4px 0 6px 17px;border-bottom:0;display:block}
+.bs-fun li.bs-step .m{display:block;white-space:normal;overflow:visible;font-size:12.5px;color:var(--ink-2)}
+.bs-fun li.bs-step.bs-un .m{color:var(--warn-ink)}
+.bs-fun li.bs-na .t,.bs-fun li.bs-na .v{color:var(--muted)}
+.bs-fun .m{white-space:normal;overflow:visible}
+.bs-fun li{border-bottom:0}
+
+/* Karten, die über zwei Spalten gehen, brauchen auf dem Handy nichts Besonderes */
+@media (max-width:639px){
+  .bs-hint{flex-basis:100%}
+  .bs-seg button{min-width:36px;padding:4px 9px}
+  .bs-tbl th,.bs-tbl td{font-size:12.5px}
+}
+@media (forced-colors:active){.bs-seg button[aria-pressed="true"],.bs-pick[aria-pressed="true"]{outline:2px solid Highlight}}
+.bs-root .legend span{max-width:100%;overflow-wrap:anywhere}
+.bs-time-table th[scope="row"]{font-weight:500}
+.bs-fun .t span{white-space:normal;overflow-wrap:anywhere}

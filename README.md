@@ -31,3 +31,12 @@ keyed by field, with `ok: false`, `error` and an empty `as_of`. An unavailable
 array stays empty. The UI also handles older snapshots where the failure
 object occupied the array field. Run the regression test with
 `node --test tests/failed-snapshot.cjs`.
+
+The statistics cards read optional `stats` in the private snapshot. It contains
+daily UTC aggregates for `billing` (account counts, net top-ups, billed usage,
+models and attributed signup cohorts), `analytics` (daily visitors and funnel
+event counts), `requests` (request tier) and `gpu` (occupied/available slot time).
+Each source has its own coverage and freshness, and `stats.errors` reports
+failed refreshes. The collector retains the daily aggregates on Sandy and can
+re-serve the last authenticated snapshot after a redeploy. Test the frontend
+with `node --test tests/*.cjs`.

@@ -60,7 +60,7 @@ class Handler(BaseHTTPRequestHandler):
   if path=='/api/data':
    with LOCK:body=json.dumps(SNAPSHOT,ensure_ascii=False,allow_nan=False)
    return self.send(200,body,'application/json; charset=utf-8')
-  files={'/':'index.html','/app.js':'app.js','/style.css':'style.css'}
+  files={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/stats.js':'stats.js','/stats.css':'stats.css'}
   if path in files:
    f=STATIC/files[path];ctype={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[f.suffix]
    return self.send(200,f.read_bytes(),ctype+'; charset=utf-8')

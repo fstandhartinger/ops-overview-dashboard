@@ -238,12 +238,11 @@ function sourceNotes(meta) {
 function renderHero() {
   const st = S.status || {level: 'warn', headline: 'Status unbekannt', reasons: []};
   const t = meta('traffic').data?.now || {}, cap = meta('capacity').data || {}, mon = meta('money').data || {};
-  const tr = meta('traffic');
   const icon = {ok: '✓', warn: '!', crit: '×'}[st.level] || '?';
   const levelWord = {ok: 'Grün', warn: 'Gelb', crit: 'Rot'}[st.level] || '';
   const pe = st.errors;
   const gwOk = cap.gateway?.ok, att = cap.attesters || {};
-  const kpi = (label, value, sub, extra = '', href = '', attn = false) => `<a class="kpi${attn === 'warn' ? ' attn-warn' : attn ? ' attn' : ''}" href="${href}"><span class="k-label">${label}</span><span class="k-value">${value}</span><span class="k-sub">${sub}</span>${extra}</a>`;
+  const kpi = (label, value, sub, extra, href, attn, stamp, maxAge = 30) => `<a class="kpi${attn === 'warn' ? ' attn-warn' : attn ? ' attn' : ''}" href="${href}"><span class="k-label">${label}</span><span class="k-value">${value}</span><span class="k-sub">${sub}</span>${ageTag(stamp, maxAge)}${extra}</a>`;
   const rpmSpark = tuples(meta('traffic').data?.minutely_2h).slice(0, -1).map(r => r[1]); // drop the open minute
   return `<section class="hero lvl-${lv(st.level)}" id="lage" aria-labelledby="verdict-h">
     <div>
@@ -252,11 +251,11 @@ function renderHero() {
       ${rows(st.reasons).length ? `<ul class="reasons">${rows(st.reasons).map(r => `<li><span class="dot ${lv(r.level)}" aria-hidden="true"></span><span><span class="sr">${({ok: 'OK', warn: 'Achtung', crit: 'Kritisch', off: 'Info'})[lv(r.level)]}: </span>${esc(r.text)}</span></li>`).join('')}</ul>` : ''}
     </div>
     <div class="kpis">
-      ${kpi('Anfragen / min (5 min)', num(t.req_per_min_5m, t.req_per_min_5m < 10 ? 1 : 0), `Ø 1 h: ${num(t.req_per_min_1h, 0)} · ${tr.stale ? '⚠ veraltet' : ago(tr.as_of)}`, sparkSVG(rpmSpark), '#kunden')}
-      ${kpi('Plattform-Fehler 1 h', pct(pe?.platform_rate_1h), pe ? `+ Kundenfehler ${pct(pe.customer_rate_1h)} · alle 24 h ${pct(t.error_rate_24h)}` : `alle 24 h: ${pct(t.error_rate_24h)}`, '', '#kunden', pe?.platform_rate_1h > .05)}
-      ${kpi('Antwortzeit', `${ms(t.p50_ms_1h)} <small>/ ${ms(t.p95_ms_1h)}</small>`, `p50/p95 1 h · 24 h p95 ${ms(t.p95_ms_24h)}`, '', '#kunden', st.latency?.level === 'warn' ? 'warn' : false)}
-      ${kpi('API · Prüfknoten', `${gwOk === true ? '<span class="dot ok"></span> online' : gwOk === false ? '<span class="dot crit"></span> gestört' : '–'}`, isNum(att.total) ? `Prüfknoten ${num(att.up)}/${num(att.total)} aktiv` : 'Attester: kein Stand', '', '#kapazitaet', gwOk === false)}
-      ${kpi('Verbrauch heute (UTC)', eur(mon.revenue?.usage_value?.today), `7 T ${eur(mon.revenue?.usage_value?.d7, 0)} · Einzahlungen heute ${eur(mon.revenue?.today, 0)}`, sparkSVG(tuples(mon.revenue?.usage_value?.daily_30d).slice(-15, -1).map(d => d[1]), '--s1'), '#geld')}
+      ${kpi('Anfragen / min (5 min)', num(t.req_per_min_5m, t.req_per_min_5m < 10 ? 1 : 0), `Ø 1 h: ${num(t.req_per_min_1h, 0)}`, sparkSVG(rpmSpark), '#kunden', false, t.as_of)}
+      ${kpi('Plattform-Fehler 1 h', pct(pe?.platform_rate_1h), pe ? `+ Kundenfehler ${pct(pe.customer_rate_1h)} · alle 24 h ${pct(t.error_rate_24h)}` : `alle 24 h: ${pct(t.error_rate_24h)}`, '', '#kunden', pe?.platform_rate_1h > .05, t.as_of)}
+      ${kpi('Antwortzeit', `${ms(t.p50_ms_1h)} <small>/ ${ms(t.p95_ms_1h)}</small>`, `p50/p95 1 h · 24 h p95 ${ms(t.p95_ms_24h)}`, '', '#kunden', st.latency?.level === 'warn' ? 'warn' : false, t.as_of)}
+      ${kpi('API · Prüfknoten', `${gwOk === true ? '<span class="dot ok"></span> online' : gwOk === false ? '<span class="dot crit"></span> gestört' : '–'}`, isNum(att.total) ? `Prüfknoten ${num(att.up)}/${num(att.total)} aktiv` : 'Attester: kein Stand', '', '#kapazitaet', gwOk === false, [cap.gateway?.as_of, att.as_of].filter(Boolean).sort()[0])}
+      ${kpi('Verbrauch heute (UTC)', eur(mon.revenue?.usage_value?.today), `7 T ${eur(mon.revenue?.usage_value?.d7, 0)} · Einzahlungen heute ${eur(mon.revenue?.today, 0)}`, sparkSVG(tuples(mon.revenue?.usage_value?.daily_30d).slice(-15, -1).map(d => d[1]), '--s1'), '#geld', false, mon.revenue?.usage_value?.as_of, 75)}
     </div>
   </section>`;
 }
@@ -531,10 +530,15 @@ function renderOps() {
 }
 
 /* ---------- render ---------- */
+const businessStats = typeof window !== 'undefined' && typeof window.createBusinessStats === 'function'
+  ? window.createBusinessStats({card, mount, columns, lines, legend, esc, num, eur, pct, tick, noData, isNum, el, refresh: () => render()})
+  : null;
+const renderStats = () => businessStats ? businessStats(S.stats) : '';
 function render() {
   if (!S) return;
   charts.length = 0;
-  const parts = [renderHero, renderMoney, renderTraffic, renderCapacity, renderSN92, renderOps];
+  if (tip) hideTip();
+  const parts = [renderHero, renderMoney, renderTraffic, renderCapacity, renderSN92, renderOps, renderStats];
   $('#app').innerHTML = parts.map(f => { try { return f(); } catch (e) { console.error(e); return `<p class="err-note">Bereich konnte nicht angezeigt werden (${esc(e.message)}).</p>`; } }).join('');
   paintLegends(document);
   drawAll();
