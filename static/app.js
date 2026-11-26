@@ -363,18 +363,21 @@ const roleName = server => ({Sandy: 'Steuerung & Automatisierung', LeChonk: 'Age
 
 function renderFleetSources(c) {
   const registry = rows(c.registry?.list), lanes = rows(c.autoscalers?.list);
-  const providers = ['upcloud', 'gpuserverhub', 'verda', 'reax', 'borrowed'];
+  const providers = ['upcloud', 'gpuserverhub', 'verda', 'reax'];
   const providerRows = providers.map(provider => {
     const nodes = registry.filter(n => n.provider === provider);
-    if (provider === 'borrowed' && !nodes.length) return ['Geliehene Knoten', 'im Register nicht separat ausgewiesen'];
     const active = nodes.filter(n => n.active === true);
     return [providerName(provider), registry.length ? `${num(active.length)} aktiv · ${num(nodes.length)} registriert` : 'kein Stand'];
   });
+  const borrowed = registry.filter(n => n.borrowed === true || n.provider === 'borrowed');
+  const borrowedActive = borrowed.filter(n => n.active === true);
+  providerRows.push(['Bekannte Leihknoten', borrowed.length
+    ? `${num(borrowedActive.length)} aktiv · ${num(borrowed.length)} registriert` : 'keine Zuordnung verfügbar']);
   const scales = lanes.map(lane => `<li><span class="t">${esc(lane.name)}</span><span class="v">${num(lane.active)} / ${num(lane.max_nodes)}</span><span class="m">${esc(lane.provider || 'anbieterabhängig')} · ${lane.timer_active ? 'Timer aktiv' : 'Timer inaktiv'}</span><span class="vm">${ageTag(lane.as_of, 30)}</span></li>`).join('');
   return `<div class="grid g2">
     ${card({title: 'Anbieter im Routing-Register', sub: 'Aktive Replikate mit gültigem Lease · Standby-Datenbank', as_of: c.registry?.as_of, maxAge: 30,
       body: `<dl class="kv">${providerRows.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>`})}
-    ${card({title: 'Burst-Autoscaler', sub: 'Aktive Instanzen / konfiguriertes Maximum je Spur', as_of: c.autoscalers?.as_of, maxAge: 30,
+    ${card({title: 'Burst-Autoscaler', sub: 'Provisionierte Instanzen / konfiguriertes Maximum je Spur', as_of: c.autoscalers?.as_of, maxAge: 30,
       body: scales ? `<ul class="rl">${scales}</ul>` : noData()})}
   </div>`;
 }
