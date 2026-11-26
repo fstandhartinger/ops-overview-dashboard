@@ -225,6 +225,16 @@ function modelColor(m) { const i = MODEL_ORDER.indexOf(m); return i >= 0 && i < 
 
 /* ================= sections ================= */
 const arr = x => Array.isArray(x) ? x : [];
+const rows = x => arr(x).filter(r => r && typeof r === 'object' && !Array.isArray(r));
+const tuples = x => arr(x).filter(Array.isArray);
+const sourceError = (data, key) => data?.source_errors?.[key]?.error || data?.[key]?.error;
+function sourceNotes(meta) {
+  const data = meta.data || {};
+  const errors = new Set([meta.error, ...Object.values(data.source_errors || {}).map(e => e?.error),
+    ...Object.values(data).map(e => e?.ok === false ? e.error : null)].filter(Boolean));
+  return [...errors].map(e => `<p class="err-note">Quelle nicht verfügbar: ${esc(e)}</p>`).join('');
+}
+
 function renderHero() {
   const st = S.status || {level: 'warn', headline: 'Status unbekannt', reasons: []};
   const t = meta('traffic').data?.now || {}, cap = meta('capacity').data || {}, ops = meta('ops').data || {}, mon = meta('money').data || {};
@@ -237,20 +247,20 @@ function renderHero() {
   const pe = st.errors;
   const gwOk = cap.gateway?.ok, att = cap.attesters || {};
   const kpi = (label, value, sub, extra = '', href = '', attn = false) => `<a class="kpi${attn === 'warn' ? ' attn-warn' : attn ? ' attn' : ''}" href="${href}"><span class="k-label">${label}</span><span class="k-value">${value}</span><span class="k-sub">${sub}</span>${extra}</a>`;
-  const rpmSpark = (meta('traffic').data?.minutely_2h || []).slice(0, -1).map(r => r[1]); // drop the open minute
+  const rpmSpark = tuples(meta('traffic').data?.minutely_2h).slice(0, -1).map(r => r[1]); // drop the open minute
   return `<section class="hero lvl-${lv(st.level)}" id="lage" aria-labelledby="verdict-h">
     <div>
       <div class="verdict"><div class="verdict-icon" aria-hidden="true">${icon}</div>
         <div><h1 id="verdict-h"><span class="sr">${levelWord}: </span>${esc(st.headline)}</h1><p>${esc(st.summary || '')}</p></div></div>
       ${needLine}
-      ${st.reasons?.length ? `<ul class="reasons">${st.reasons.map(r => `<li><span class="dot ${lv(r.level)}" aria-hidden="true"></span><span><span class="sr">${({ok: 'OK', warn: 'Achtung', crit: 'Kritisch', off: 'Info'})[lv(r.level)]}: </span>${esc(r.text)}</span></li>`).join('')}</ul>` : ''}
+      ${rows(st.reasons).length ? `<ul class="reasons">${rows(st.reasons).map(r => `<li><span class="dot ${lv(r.level)}" aria-hidden="true"></span><span><span class="sr">${({ok: 'OK', warn: 'Achtung', crit: 'Kritisch', off: 'Info'})[lv(r.level)]}: </span>${esc(r.text)}</span></li>`).join('')}</ul>` : ''}
     </div>
     <div class="kpis">
       ${kpi('Anfragen / min (5 min)', num(t.req_per_min_5m, t.req_per_min_5m < 10 ? 1 : 0), `Ø 1 h: ${num(t.req_per_min_1h, 0)} · ${tr.stale ? '⚠ veraltet' : ago(tr.as_of)}`, sparkSVG(rpmSpark), '#kunden')}
       ${kpi('Plattform-Fehler 1 h', pct(pe?.platform_rate_1h), pe ? `+ Kundenfehler ${pct(pe.customer_rate_1h)} · alle 24 h ${pct(t.error_rate_24h)}` : `alle 24 h: ${pct(t.error_rate_24h)}`, '', '#kunden', pe?.platform_rate_1h > .05)}
       ${kpi('Antwortzeit', `${ms(t.p50_ms_1h)} <small>/ ${ms(t.p95_ms_1h)}</small>`, `p50/p95 1 h · 24 h p95 ${ms(t.p95_ms_24h)}`, '', '#kunden', st.latency?.level === 'warn' ? 'warn' : false)}
       ${kpi('API · Prüfknoten', `${gwOk === true ? '<span class="dot ok"></span> online' : gwOk === false ? '<span class="dot crit"></span> gestört' : '–'}`, isNum(att.total) ? `Prüfknoten ${num(att.up)}/${num(att.total)} aktiv` : 'Attester: kein Stand', '', '#kapazitaet', gwOk === false)}
-      ${kpi('Verbrauch heute (UTC)', eur(mon.revenue?.usage_value?.today), `7 T ${eur(mon.revenue?.usage_value?.d7, 0)} · Einzahlungen heute ${eur(mon.revenue?.today, 0)}`, sparkSVG((mon.revenue?.usage_value?.daily_30d || []).slice(-15, -1).map(d => d[1]), '--s1'), '#geld')}
+      ${kpi('Verbrauch heute (UTC)', eur(mon.revenue?.usage_value?.today), `7 T ${eur(mon.revenue?.usage_value?.d7, 0)} · Einzahlungen heute ${eur(mon.revenue?.today, 0)}`, sparkSVG(tuples(mon.revenue?.usage_value?.daily_30d).slice(-15, -1).map(d => d[1]), '--s1'), '#geld')}
       ${kpi('Braucht dich', needsN ? `${needsN} offen` : 'Nichts offen', expN ? `${expN} abgelaufen, unbeantwortet` : 'nur beantwortbare Karten', '', '#dich', needsN > 0 ? 'warn' : false)}
     </div>
   </section>`;
@@ -275,8 +285,8 @@ const ageH = h => !isNum(h) ? '' : h < 1 ? `${Math.round(h * 60)} min` : h < 48 
 function renderMoney() {
   const m = meta('money'), d = m.data || {}, r = d.revenue || {}, sp = d.spend || {}, uv = r.usage_value || {};
   const ra = r.as_of, sa = sp.as_of, F = esc(FOCUS);
-  const daily0 = (r.daily_60d || []).slice(-60), fi = daily0.findIndex(x => x.net > 0), daily = fi > 3 ? daily0.slice(fi - 1) : daily0;
-  const focShare = r.focus_share_30d, top = r.top_customers_30d || [];
+  const daily0 = rows(r.daily_60d).slice(-60), fi = daily0.findIndex(x => x.net > 0), daily = fi > 3 ? daily0.slice(fi - 1) : daily0;
+  const focShare = r.focus_share_30d, top = rows(r.top_customers_30d);
   // one window for the whole title: the last 7 calendar days (incl. today) vs the 7 before
   const sum = (a, f) => a.reduce((x, y) => x + f(y), 0);
   const w = daily.slice(-7), wp = daily.slice(-14, -7);
@@ -284,7 +294,7 @@ function renderMoney() {
   const chg = (a, b) => b > 0 ? `${a >= b ? '+' : '−'}${nf(0).format(Math.abs(a - b) / b * 100)} %` : '';
   const revTitle = daily.length ? `Einzahlungen 7 Kalendertage ${eur(tot7, 0)} (${chg(tot7, totP) || 'neu'}) — ohne ${FOCUS} ${eur(ex7, 0)} (${chg(ex7, exP) || '–'})` : 'Einzahlungen pro Tag';
   mount('ch-rev', n => columns(n, {cats: daily.map(x => ({label: dshort(new Date(x.date)), long: new Date(x.date).toLocaleDateString(LOC, {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'}), partial: x.date === daily.at(-1)?.date})), series: [{name: FOCUS, color: '--s2', values: daily.map(x => x.focus || 0)}, {name: 'Alle anderen', color: '--s1', values: daily.map(x => Math.max(0, x.net - (x.focus || 0)))}], tipfmt: v => eur(v), yfmt: v => tick(v) + ' €'}));
-  const ud = (uv.daily_30d || []).slice(-30);
+  const ud = tuples(uv.daily_30d).slice(-30);
   mount('ch-use', n => columns(n, {height: 120, cats: ud.map(x => ({label: dshort(new Date(x[0])), long: new Date(x[0]).toLocaleDateString(LOC, {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'}), partial: x === ud.at(-1)})), series: [{name: 'Verbrauch', color: '--s1', values: ud.map(x => x[1])}], tipfmt: v => eur(v), yfmt: v => tick(v) + ' €'}));
   const revenueCard = card({title: 'Geld rein', sub: 'Verbrauch = abgerechnete Nutzung · Einzahlungen = Guthaben-Aufladungen (netto, ohne interne Konten) · Tage in UTC', as_of: ra, maxAge: 75, error: r.ok === false ? r.error : null, body: `
     <div class="stats">
@@ -301,15 +311,15 @@ function renderMoney() {
     ${ud.length ? `<p class="sub">Verbrauch pro Tag, 30 Tage</p><div class="chart" id="ch-use"></div>` : ''}`});
   const chartCard = card({title: esc(revTitle), sub: `Einzahlungen netto pro Tag seit ${daily.length ? dshort(new Date(daily[0].date)) : '–'} · heutiger Tag läuft noch (blass)`, as_of: ra, maxAge: 75, body: `${legend([{name: 'Alle anderen', color: '--s1'}, {name: FOCUS, color: '--s2'}])}<div class="chart" id="ch-rev"></div>`});
   const custCard = card({title: top.length ? `Top-Kunden 30 Tage — ${esc(custLabel(top[0].label))} ${pct(top[0].share, 0)}` : 'Top-Kunden 30 Tage', sub: 'Einzahlungen netto, Anteil an allen Einzahlungen der 30 Tage', as_of: ra, maxAge: 75, body: top.length ? `<div class="bars">${top.map(c => `<div class="bar-row"><span class="bl">${esc(custLabel(c.label))}</span><span class="bv">${eur(c.net)} · ${pct(c.share, 0)}</span>${hbar(c.share)}</div>`).join('')}</div>
-      ${(r.new_payers || []).length ? `<details class="more"><summary>Neue Zahler (14 Tage): ${r.new_payers.length}</summary><div class="tbl-wrap"><table><thead><tr><th>Kunde</th><th class="r">Erste Zahlung</th><th class="r">Netto gesamt</th></tr></thead><tbody>${r.new_payers.map(p => `<tr><td>${esc(custLabel(p.label))}</td><td class="r">${new Date(p.first_paid).toLocaleDateString(LOC, {day: 'numeric', month: 'short'})}</td><td class="r">${eur(p.net)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}` : noData()});
+      ${rows(r.new_payers).length ? `<details class="more"><summary>Neue Zahler (14 Tage): ${r.new_payers.length}</summary><div class="tbl-wrap"><table><thead><tr><th>Kunde</th><th class="r">Erste Zahlung</th><th class="r">Netto gesamt</th></tr></thead><tbody>${rows(r.new_payers).map(p => `<tr><td>${esc(custLabel(p.label))}</td><td class="r">${new Date(p.first_paid).toLocaleDateString(LOC, {day: 'numeric', month: 'short'})}</td><td class="r">${eur(p.net)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}` : noData()});
   const burn = sp.burn_eur_per_h, allIn = isNum(sp.burn_all_in_eur_per_h) ? sp.burn_all_in_eur_per_h : burn;
-  const dv = S.derived?.spend || {}, trackedDays = (dv.days || []).filter(x => dv.tracked_since && x[0] >= dv.tracked_since).length;
+  const dv = S.derived?.spend || {}, trackedDays = tuples(dv.days).filter(x => dv.tracked_since && x[0] >= dv.tracked_since).length;
   const now_ = new Date(), dim = new Date(Date.UTC(now_.getUTCFullYear(), now_.getUTCMonth() + 1, 0)).getUTCDate();
   const runRateMonth = isNum(allIn) ? allIn * 24 * dim : null;
   const useDay = isNum(uv.d7) ? uv.d7 / 7 : null, costDay = isNum(allIn) ? allIn * 24 : null;
   const bal = isNum(useDay) && isNum(costDay) ? useDay - costDay : null;
   const runway = sp.upcloud_runway_days;
-  const pts = S.history?.points || [], spanH = pts.length > 1 ? (new Date(pts.at(-1).t) - new Date(pts[0].t)) / 3.6e6 : 0;
+  const pts = rows(S.history?.points), spanH = pts.length > 1 ? (new Date(pts.at(-1).t) - new Date(pts[0].t)) / 3.6e6 : 0;
   const spendCard = card({title: isNum(allIn) ? `GPU-Kosten ${eur(allIn, 2)} pro Stunde — bei diesem Tempo ≈ ${eur(runRateMonth, 0)} im Monat` : 'GPU-Kosten', sub: 'Live aus dem Kosten-Monitor (nur gelesen) · nur GPU, ohne CPU-Server, Werbung, Gebühren · USD→EUR fix 1,20', as_of: sa, maxAge: 45, error: sp.ok === false ? sp.error : null, body: `
     <div class="stats">
       <div class="stat"><div class="s-label">Kosten pro Stunde</div><div class="s-value">${eur(allIn, 2)}</div><div class="s-delta muted">davon Kundenbetrieb ${eur(burn, 2)}, Rest SN92-Prüfer/Forschung</div></div>
@@ -319,57 +329,59 @@ function renderMoney() {
       <div class="stat"><div class="s-label">UpCloud-Guthaben</div><div class="s-value">${eur(sp.upcloud_credit_eur, 0)}</div><div class="s-delta ${isNum(runway) && runway < .75 ? 'delta bad' : 'muted'}">${isNum(runway) ? `reicht ${runway < 2 ? nf(0).format(runway * 24) + ' h' : nf(1).format(runway) + ' Tage'} beim jetzigen Verbrauch` : 'Reichweite unbekannt'}</div></div>
       <div class="stat"><div class="s-label">Kosten-Verlauf</div>${spanH >= 24 ? sparkSVG(pts.map(p => p.burn), '--s2') : '<div class="s-value muted">–</div>'}<div class="s-delta muted">${spanH >= 24 ? `Kundenbetrieb €/h, letzte ${nf(0).format(spanH / 24)} Tage` : 'Verlauf erscheint nach 1 Tag Erfassung'}</div></div>
     </div>
-    ${(sp.by_provider || []).length ? `<details class="more"><summary>Nach Anbieter</summary><div class="tbl-wrap"><table><thead><tr><th>Anbieter</th><th class="r">Knoten</th><th class="r">€/h</th></tr></thead><tbody>${sp.by_provider.filter(p => p.eur_per_h > 0 || p.nodes > 0).map(p => `<tr><td>${esc(p.provider)}</td><td class="r">${num(p.nodes)}</td><td class="r">${eur(p.eur_per_h, 2)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`});
+    ${rows(sp.by_provider).length ? `<details class="more"><summary>Nach Anbieter</summary><div class="tbl-wrap"><table><thead><tr><th>Anbieter</th><th class="r">Knoten</th><th class="r">€/h</th></tr></thead><tbody>${rows(sp.by_provider).filter(p => p.eur_per_h > 0 || p.nodes > 0).map(p => `<tr><td>${esc(p.provider)}</td><td class="r">${num(p.nodes)}</td><td class="r">${eur(p.eur_per_h, 2)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`});
   const hl = isNum(r.d30) ? `${isNum(bal) ? `Pro Tag ${eur(useDay, 0)} Verbrauch gegen ${eur(costDay, 0)} GPU-Kosten. ` : ''}${eur(r.d30, 0)} eingezahlt in 30 Tagen${isNum(focShare) ? `, ${pct(focShare, 0)} von ${FOCUS}` : ''}.` : 'Umsatzdaten fehlen.';
   return `<section class="sec" id="geld"><header><h2>Geld</h2><span class="sec-sum">${esc(hl)}</span></header>
     ${m.error && !d.revenue ? `<p class="err-note">${esc(m.error)}</p>` : ''}
+    ${uv.error ? `<p class="err-note">Quelle nicht verfügbar: ${esc(uv.error)}</p>` : ''}
     <div class="grid g12">${revenueCard}${chartCard}</div>
     <div class="grid g12">${custCard}${spendCard}</div></section>`;
 }
 
 function renderTraffic() {
   const m = meta('traffic'), t = m.data || {}, now = t.now || {};
-  const raw = t.daily_60d || [], first = raw.findIndex(d => isNum(d.total) && d.total > 0);
+  const raw = rows(t.daily_60d), first = raw.findIndex(d => isNum(d.total) && d.total > 0);
   const days = first > 0 ? raw.slice(first) : raw;
   const models = (() => { const tot = {}; days.forEach(d => Object.entries(d.by_model || {}).forEach(([k, v]) => tot[k] = (tot[k] || 0) + v)); return Object.keys(tot).sort((a, b) => (MODEL_ORDER.indexOf(a) + 1 || 99) - (MODEL_ORDER.indexOf(b) + 1 || 99)); })();
   const shown = models.filter(x => MODEL_ORDER.slice(0, 6).includes(x)).slice(0, 5), other = models.filter(x => !shown.includes(x));
   const series = shown.map(x => ({name: x, color: modelColor(x), values: days.map(d => d.by_model?.[x] || 0)}));
   if (other.length) series.push({name: 'Andere', color: '--s-other', values: days.map(d => other.reduce((a, k) => a + (d.by_model?.[k] || 0), 0))});
   mount('ch-daily', n => columns(n, {cats: days.map(d => ({label: dshort(new Date(d.date)), long: new Date(d.date).toLocaleDateString(LOC, {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'}), partial: d.partial})), series, tipfmt: v => num(v)}));
-  const curve = t.curve_24h_vs_last_week || [];
+  const curve = tuples(t.curve_24h_vs_last_week);
   mount('ch-curve', n => lines(n, {series: [{name: 'Letzte 24 h', color: '--s1', area: true, pts: curve.map(r => [new Date(r[0]), r[1]])}, {name: 'Gleiche Zeit vor 7 Tagen', color: '--muted', dash: true, pts: curve.map(r => [new Date(r[0]), r[2]])}]}));
-  mount('ch-heat', n => heatmap(n, t.heatmap_28d));
+  const cells = tuples(t.heatmap_28d).filter(([w, h, v]) => Number.isInteger(w) && w >= 0 && w < 7 && Number.isInteger(h) && h >= 0 && h < 24 && isNum(v));
+  mount('ch-heat', n => heatmap(n, cells));
   const d24 = isNum(now.requests_24h) && isNum(now.requests_prev_24h) && now.requests_prev_24h ? (now.requests_24h - now.requests_prev_24h) / now.requests_prev_24h : null;
   const wk = curve.reduce((a, r) => a + (r[1] || 0), 0), wkPrev = curve.reduce((a, r) => a + (r[2] || 0), 0);
   const curveTitle = wkPrev ? `Letzte 24 h ${wk >= wkPrev ? '+' : '−'}${nf(0).format(Math.abs(wk - wkPrev) / wkPrev * 100)} % gegenüber der Vorwoche` : 'Letzte 24 h gegenüber der Vorwoche';
   const last7 = days.filter(d => !d.partial).slice(-7).reduce((a, d) => a + d.total, 0), prev7 = days.filter(d => !d.partial).slice(-14, -7).reduce((a, d) => a + d.total, 0);
   const wiz7 = days.filter(d => !d.partial).slice(-7).reduce((a, d) => a + (d.focus || 0), 0);
   const dailyTitle = prev7 ? `${compact(last7)} Anfragen in 7 Tagen (${last7 >= prev7 ? '+' : '−'}${nf(0).format(Math.abs(last7 - prev7) / prev7 * 100)} %), ${pct(last7 ? wiz7 / last7 : null, 0)} von ${esc(FOCUS)}` : 'Anfragen pro Tag nach Modell';
-  const peak = (t.heatmap_28d || []).reduce((b, c) => c[2] > (b?.[2] || 0) ? c : b, null);
-  const mt = t.models_24h || [];
+  const peak = cells.reduce((b, c) => c[2] > (b?.[2] || 0) ? c : b, null);
+  const mt = rows(t.models_24h);
   const cust = t.customers_7d || {};
   const sig = meta('money').data?.revenue?.signups || {};
-  const sigDaily = sig.daily_30d || [];
+  const sigDaily = tuples(sig.daily_30d), customerRows = rows(cust.top);
   mount('ch-sig', n => columns(n, {height: 120, cats: sigDaily.map(r => ({label: dshort(new Date(r[0])), long: new Date(r[0]).toLocaleDateString(LOC, {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'})})), series: [{name: 'Registrierungen', color: '--s1', values: sigDaily.map(r => r[1])}]}));
   return `<section class="sec" id="kunden"><header><h2>Kunden &amp; Traffic</h2><span class="sec-sum">${isNum(now.requests_24h) ? `${compact(now.requests_24h)} Anfragen in 24 h ${d24 !== null ? `(${d24 >= 0 ? '+' : '−'}${nf(0).format(Math.abs(d24) * 100)} % gegenüber den 24 h davor)` : ''}, ${num(cust.active_accounts)} aktive Konten in 7 Tagen.` : 'Keine Traffic-Daten.'}</span></header>
-    ${m.error ? `<p class="err-note">Traffic-Quelle: ${esc(m.error)}</p>` : ''}
+    ${sourceNotes(m)}
     <div class="grid g21">
-      ${card({title: esc(dailyTitle), sub: `${days.length < raw.length ? 'Seit Beginn der Log-Aufbewahrung (' + dshort(new Date(days[0].date)) + ')' : '60 Tage'}, nach Modell · Tag in UTC`, as_of: m.as_of, maxAge: 30, body: `${legend(series.map(s => ({name: s.name, color: s.color})))}<div class="chart" id="ch-daily"></div>`})}
-      ${card({title: esc(curveTitle), sub: 'Anfragen pro Stunde, Uhrzeit Berlin', as_of: m.as_of, maxAge: 30, body: `${legend([{name: 'Letzte 24 h', color: '--s1', kind: 'line'}, {name: 'Vor 7 Tagen', color: '--muted', kind: 'dash'}])}<div class="chart" id="ch-curve"></div>`})}
+      ${card({title: esc(dailyTitle), sub: `${days.length < raw.length ? 'Seit Beginn der Log-Aufbewahrung (' + dshort(new Date(days[0].date)) + ')' : '60 Tage'}, nach Modell · Tag in UTC`, as_of: sourceError(t, 'daily_60d') ? null : m.as_of, maxAge: 30, body: `${legend(series.map(s => ({name: s.name, color: s.color})))}<div class="chart" id="ch-daily"></div>`})}
+      ${card({title: esc(curveTitle), sub: 'Anfragen pro Stunde, Uhrzeit Berlin', as_of: sourceError(t, 'curve_24h_vs_last_week') ? null : m.as_of, maxAge: 30, body: `${legend([{name: 'Letzte 24 h', color: '--s1', kind: 'line'}, {name: 'Vor 7 Tagen', color: '--muted', kind: 'dash'}])}<div class="chart" id="ch-curve"></div>`})}
     </div>
     <div class="grid g21">
-      ${card({title: mt.length ? `Modelle 24 h — ${esc(modelName(mt[0].model))} trägt ${pct(mt[0].requests / mt.reduce((a, x) => a + x.requests, 0), 0)}` : 'Modelle 24 h', sub: 'Latenz über erfolgreiche Anfragen', as_of: m.as_of, maxAge: 30, body: mt.length ? `<div class="tbl-wrap"><table><thead><tr><th>Modell</th><th class="r">Anfragen</th><th class="r hide-sm">Δ 24 h davor</th><th class="r">Fehler</th><th class="r hide-sm">p50</th><th class="r">p95</th></tr></thead><tbody>${mt.map(x => `<tr><td><span class="legend"><span><i data-c="${modelColor(x.model)}"></i>${esc(modelName(x.model))}</span></span></td><td class="r">${num(x.requests)}</td><td class="r hide-sm">${delta(x.requests, x.requests_prev_24h, {neutral: !['none', 'unknown', 'overloaded'].includes(x.model), upGood: false})}</td><td class="r">${x.error_rate > .05 ? '⚠ ' : ''}${pct(x.error_rate)}</td><td class="r hide-sm">${ms(x.p50_ms)}</td><td class="r">${ms(x.p95_ms)}</td></tr>`).join('')}</tbody></table></div>` : noData()})}
-      ${card({title: peak ? `Meiste Last: ${wd[peak[0]]} ${peak[1]}–${peak[1] + 1} Uhr UTC (Summe 4 Wochen)` : 'Wochentag × Stunde', sub: `Anfragen der letzten 4 Wochen, Uhrzeit UTC, kräftigere Farbe = mehr · ${FOCUS} prägt das Bild seit 6.11.`, as_of: m.as_of, maxAge: 30, body: `<div class="chart" id="ch-heat"></div>`})}
+      ${card({title: mt.length ? `Modelle 24 h — ${esc(modelName(mt[0].model))} trägt ${pct(mt[0].requests / mt.reduce((a, x) => a + x.requests, 0), 0)}` : 'Modelle 24 h', sub: 'Latenz über erfolgreiche Anfragen', as_of: sourceError(t, 'models_24h') ? null : m.as_of, maxAge: 30, body: mt.length ? `<div class="tbl-wrap"><table><thead><tr><th>Modell</th><th class="r">Anfragen</th><th class="r hide-sm">Δ 24 h davor</th><th class="r">Fehler</th><th class="r hide-sm">p50</th><th class="r">p95</th></tr></thead><tbody>${mt.map(x => `<tr><td><span class="legend"><span><i data-c="${modelColor(x.model)}"></i>${esc(modelName(x.model))}</span></span></td><td class="r">${num(x.requests)}</td><td class="r hide-sm">${delta(x.requests, x.requests_prev_24h, {neutral: !['none', 'unknown', 'overloaded'].includes(x.model), upGood: false})}</td><td class="r">${x.error_rate > .05 ? '⚠ ' : ''}${pct(x.error_rate)}</td><td class="r hide-sm">${ms(x.p50_ms)}</td><td class="r">${ms(x.p95_ms)}</td></tr>`).join('')}</tbody></table></div>` : noData()})}
+      ${card({title: peak ? `Meiste Last: ${wd[peak[0]]} ${peak[1]}–${peak[1] + 1} Uhr UTC (Summe 4 Wochen)` : 'Wochentag × Stunde', sub: `Anfragen der letzten 4 Wochen, Uhrzeit UTC, kräftigere Farbe = mehr · ${FOCUS} prägt das Bild seit 6.11.`, as_of: sourceError(t, 'heatmap_28d') ? null : m.as_of, maxAge: 30, body: `<div class="chart" id="ch-heat"></div>`})}
     </div>
     <div class="grid g2">
-      ${card({title: cust.top?.length ? `Aktivste Konten 7 Tage — ${esc(custLabel(cust.top[0].label))} ${pct(cust.top[0].share, 0)}` : 'Aktivste Konten 7 Tage', sub: `${num(cust.active_accounts)} aktive Konten ${delta(cust.active_accounts, cust.active_accounts_prev_7d, {label: 'vs. Vorwoche', abs: true})}`, as_of: m.as_of, maxAge: 30, body: cust.top?.length ? `<div class="bars">${cust.top.map(c => `<div class="bar-row"><span class="bl">${esc(custLabel(c.label))}</span><span class="bv">${compact(c.requests)} · ${pct(c.share, c.share < .01 ? 1 : 0)}</span>${hbar(c.share)}</div>`).join('')}</div>` : noData()})}
+      ${card({title: customerRows.length ? `Aktivste Konten 7 Tage — ${esc(custLabel(customerRows[0].label))} ${pct(customerRows[0].share, 0)}` : 'Aktivste Konten 7 Tage', sub: `${num(cust.active_accounts)} aktive Konten ${delta(cust.active_accounts, cust.active_accounts_prev_7d, {label: 'vs. Vorwoche', abs: true})}`, as_of: m.as_of, maxAge: 30, body: customerRows.length ? `<div class="bars">${customerRows.map(c => `<div class="bar-row"><span class="bl">${esc(custLabel(c.label))}</span><span class="bv">${compact(c.requests)} · ${pct(c.share, c.share < .01 ? 1 : 0)}</span>${hbar(c.share)}</div>`).join('')}</div>` : noData()})}
       ${card({title: `Registrierungen: ${num(sig.d7)} in 7 Tagen`, sub: `${delta(sig.d7, sig.d7_prev, {label: 'vs. Vorwoche', abs: true})} · heute ${num(sig.today)} · Erstzahler 30 T: ${num(sigDaily.reduce((a, r) => a + (r[2] || 0), 0))}`, as_of: meta('money').data?.revenue?.as_of, maxAge: 75, body: sigDaily.length ? '<div class="chart" id="ch-sig"></div>' : noData()})}
     </div></section>`;
 }
 
 function renderCapacity() {
   const m = meta('capacity'), c = m.data || {};
-  const nodes = c.nodes || [], models = c.models || [], sat = c.saturation || {};
+  const nodes = rows(c.nodes), models = rows(c.models), sat = c.saturation || {};
   const serving = nodes.filter(n => n.state === 'serving').length;
   const stateWord = {serving: 'bedient', idle: 'leer', starting: 'startet', draining: 'fährt runter', down: 'aus'};
   const stateLvl = {serving: 'ok', idle: 'warn', starting: 'warn', draining: 'warn', down: 'crit'};
@@ -377,12 +389,12 @@ function renderCapacity() {
   const maxReq = Math.max(1, ...nodes.map(n => n.req_15m || 0));
   const hl = nodes.length ? `${serving} von ${nodes.length} Knoten bedienen Anfragen; ${num(sat.capacity_rejections_1h)} Kapazitäts-Ablehnungen in der letzten Stunde.` : 'Keine Flottendaten.';
   return `<section class="sec" id="kapazitaet"><header><h2>Kapazität</h2><span class="sec-sum">${esc(hl)}</span></header>
-    ${m.error ? `<p class="err-note">${esc(m.error)}</p>` : ''}
+    ${sourceNotes(m)}
     <div class="grid g21">
       ${card({title: `Flotte: ${serving} von ${nodes.length} Knoten bedienen${c.burst?.active ? `, ${c.burst.active} Burst aktiv` : ''}`, sub: 'Auslastung = Anfragen der letzten 15 min je Knoten; „leer“ = bereit, aber ohne Anfragen', as_of: m.as_of, maxAge: 30, body: nodes.length ? (() => {
         const order = {serving: 0, starting: 1, draining: 2, idle: 3, down: 4};
         const sorted = nodes.slice().sort((a, b) => (order[a.state] ?? 5) - (order[b.state] ?? 5) || (b.req_15m || 0) - (a.req_15m || 0));
-        const row = n => `<li><span class="t"><span class="dot ${stateLvl[n.state] || 'off'}" aria-hidden="true"></span><span title="${esc(n.name)}">${esc(shortNode(n.name))}</span></span><span class="v">${isNum(n.req_15m) ? num(n.req_15m) : '–'}</span><span class="m">${esc([(n.models || []).join(', '), n.provider, kindWord[n.kind] || n.kind, n.gpu].filter(Boolean).join(' · '))}</span><span class="vm muted">${n.state ? esc(stateWord[n.state] || n.state) : 'Maschine'}</span>${isNum(n.req_15m) && n.req_15m > 0 ? `<span class="full">${hbar(n.req_15m / maxReq)}</span>` : ''}</li>`;
+        const row = n => `<li><span class="t"><span class="dot ${stateLvl[n.state] || 'off'}" aria-hidden="true"></span><span title="${esc(n.name)}">${esc(shortNode(n.name))}</span></span><span class="v">${isNum(n.req_15m) ? num(n.req_15m) : '–'}</span><span class="m">${esc([arr(n.models).join(', '), n.provider, kindWord[n.kind] || n.kind, n.gpu].filter(Boolean).join(' · '))}</span><span class="vm muted">${n.state ? esc(stateWord[n.state] || n.state) : 'Maschine'}</span>${isNum(n.req_15m) && n.req_15m > 0 ? `<span class="full">${hbar(n.req_15m / maxReq)}</span>` : ''}</li>`;
         return `<ul class="rl">${sorted.slice(0, 10).map(row).join('')}</ul>${sorted.length > 10 ? `<details class="more"><summary>Weitere ${sorted.length - 10} Knoten</summary><ul class="rl">${sorted.slice(10).map(row).join('')}</ul></details>` : ''}`; })() : noData()})}
       ${card({title: 'Sättigung', sub: 'Gateway, Attester und Warteschlange', as_of: m.as_of, maxAge: 30, body: `
         <dl class="kv">
@@ -395,22 +407,23 @@ function renderCapacity() {
         </dl>
         <p class="sub">Attester gilt als aktiv, wenn er in den letzten 3 Minuten bestätigt hat. Marktangebote = freie GPU-Angebote je Modell/Region/GPU-Typ.</p>`})}
     </div>
-    ${card({title: 'Wo läuft welches Modell', sub: 'Lineup-Modelle, Knoten und Anfragen der letzten 15 min', as_of: m.as_of, maxAge: 30, body: models.length ? `<ul class="rl">${models.slice().sort((a, b) => (b.req_15m || 0) - (a.req_15m || 0)).map(x => `<li><span class="t"><i class="sw" data-c="${modelColor(x.model)}"></i><span>${esc(x.model)}</span></span><span class="v">${num(x.req_15m)} <span class="muted">Anfr.</span></span><span class="m full">${(x.nodes || []).length ? `${x.nodes.length} Knoten: ${esc(x.nodes.map(shortNode).join(', '))}` : ''}</span>${(x.nodes || []).length ? '' : '<span class="full"><span class="pill crit"><span class="dot crit"></span>auf keinem Knoten</span></span>'}</li>`).join('')}</ul>` : noData()})}
+    ${card({title: 'Wo läuft welches Modell', sub: 'Lineup-Modelle, Knoten und Anfragen der letzten 15 min', as_of: m.as_of, maxAge: 30, body: models.length ? `<ul class="rl">${models.slice().sort((a, b) => (b.req_15m || 0) - (a.req_15m || 0)).map(x => `<li><span class="t"><i class="sw" data-c="${modelColor(x.model)}"></i><span>${esc(x.model)}</span></span><span class="v">${num(x.req_15m)} <span class="muted">Anfr.</span></span><span class="m full">${arr(x.nodes).length ? `${arr(x.nodes).length} Knoten: ${esc(arr(x.nodes).filter(n => typeof n === 'string').map(shortNode).join(', '))}` : ''}</span>${arr(x.nodes).length ? '' : '<span class="full"><span class="pill crit"><span class="dot crit"></span>auf keinem Knoten</span></span>'}</li>`).join('')}</ul>` : noData()})}
   </section>`;
 }
 
 function renderSN92() {
   const m = meta('sn92'), s = m.data || {};
-  const rk = s.rankings || [], sub = s.subnet || {};
+  const rk = rows(s.rankings).filter(x => typeof x.index === 'string'), sub = s.subnet || {};
   const best = rk.filter(x => isNum(x.rank)).sort((a, b) => a.rank / (a.of || 1) - b.rank / (b.of || 1))[0];
   const hl = best ? `Bestes Ergebnis: ${best.model} auf Platz ${best.rank} von ${best.of} im ${best.index}.` : 'Keine Ranking-Daten.';
   const subRows = [];
   if (sub.validator) subRows.push(['Validator', `Block ${num(sub.validator.block)} · v${sub.validator.version || '?'}`]);
   if (sub.weights) subRows.push(['Gewicht Subnetz-Owner (UID ' + (sub.weights.owner_uid ?? '?') + ')', pct(sub.weights.owner_weight, 1)], ['Gewicht Referenzmodell (UID ' + (sub.weights.anchor_uid ?? '?') + ')', pct(sub.weights.anchor_weight, 2)]);
-  (sub.engine_tracks?.list || []).forEach(t => subRows.push([`Engine-Track ${t.track}`, `Spitzenreiter UID ${t.champion_uid ?? '–'}${t.challenger_uid != null ? ' · Herausforderer ' + t.challenger_uid : ''}`]));
-  (sub.miner_tracks?.list || []).forEach(t => { subRows.push([`Miner-Track ${t.track}${sub.miner_tracks?.partial ? ' (Stand unvollständig)' : ''}`, `Spitzenreiter UID ${t.champion_uid ?? '–'}${t.since ? ' seit ' + new Date(t.since).toLocaleDateString(LOC, {day: 'numeric', month: 'short'}) : ''}`]); const b = t.miners_by_status || {}; subRows.push(['Einreichungen', `${num(Object.values(b).reduce((a, x) => a + x, 0))} gesamt · ${num(b.pending_confirm || 0)} in Prüfung · Warteschlange ${num(t.queue_len)}`]); });
+  rows(sub.engine_tracks?.list).forEach(t => subRows.push([`Engine-Track ${t.track}`, `Spitzenreiter UID ${t.champion_uid ?? '–'}${t.challenger_uid != null ? ' · Herausforderer ' + t.challenger_uid : ''}`]));
+  rows(sub.miner_tracks?.list).forEach(t => { subRows.push([`Miner-Track ${t.track}${sub.miner_tracks?.partial ? ' (Stand unvollständig)' : ''}`, `Spitzenreiter UID ${t.champion_uid ?? '–'}${t.since ? ' seit ' + new Date(t.since).toLocaleDateString(LOC, {day: 'numeric', month: 'short'}) : ''}`]); const b = t.miners_by_status || {}; subRows.push(['Einreichungen', `${num(Object.values(b).reduce((a, x) => a + x, 0))} gesamt · ${num(b.pending_confirm || 0)} in Prüfung · Warteschlange ${num(t.queue_len)}`]); });
   subRows.push(['Emissionen', sub.emissions?.ok === false ? 'kein aktueller Stand' : '–']);
   return `<section class="sec" id="sn92"><header><h2>SN92 &amp; Modelle</h2><span class="sec-sum">${esc(hl)}</span></header>
+    ${sourceNotes({...m, error: null})}
     <div class="grid g21">
       ${card({title: 'Unsere Modelle in den Rankings', sub: 'HF Decision Index und AA DI v2 · Nur eigene Modelle · Platz im jeweiligen Index-Abzug · Stand je Zeile', as_of: rk.filter(x => x.as_of).map(x => x.as_of).sort()[0] || m.as_of, maxAge: 60 * 24 * 8, error: m.error, body: rk.length ? `<ul class="rl">${rk.slice().sort((a, b) => (a.index < b.index ? 1 : a.index > b.index ? -1 : 0) || (a.rank ?? 999) - (b.rank ?? 999)).map(x => `<li><span class="t"><span>${esc(x.model)}</span></span><span class="v">${isNum(x.rank) ? `<span class="rank">${num(x.rank)}</span> <span class="muted">/ ${num(x.of)}</span>` : `<span class="muted">${x.index.startsWith('AA') ? 'nicht im AA-Abzug' : 'nicht gelistet'}</span>`}</span><span class="m">${esc(x.index)} · Score ${isNum(x.score) ? num(x.score, 1) : '–'} · ${x.as_of ? ago(x.as_of) : ''}</span><span class="vm">${isNum(x.previous_rank) && isNum(x.rank) ? delta(-x.rank, -x.previous_rank, {abs: true, label: 'Plätze seit ' + (x.previous_as_of ? dshort(new Date(x.previous_as_of)) : 'davor')}) : ''}</span></li>`).join('')}</ul>` : noData()})}
       ${card({title: 'Subnetz 92', sub: 'Spitzenreiter, Einreichungen und Gewichte (Zahlen ohne Bewertung)', as_of: [sub.validator?.as_of, sub.engine_tracks?.as_of, sub.miner_tracks?.as_of].filter(Boolean).sort()[0] || sub.as_of || m.as_of, maxAge: 60 * 36, body: subRows.length ? `<dl class="kv">${subRows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="sub">Gewichte = Anteil im Gewichtsvektor unseres Validators, keine ausgezahlten Emissionen.</p>` : noData()})}
@@ -419,7 +432,7 @@ function renderSN92() {
 
 function loadChart(node, row, end) {
   const start = end - 86400000;
-  const pts = arr(row.history).filter(p => isNum(p.t) && isNum(p.mean_load1) && isNum(p.max_load1) && p.t * 1000 >= start - 600000 && p.t * 1000 <= end);
+  const pts = rows(row.history).filter(p => isNum(p.t) && isNum(p.mean_load1) && isNum(p.max_load1) && p.t * 1000 >= start - 600000 && p.t * 1000 <= end);
   const W = node.clientWidth || 320, H = 126, L = 28, R = W - 78, T = 12, B = 104;
   const ymax = niceMax(Math.max(row.hard_load * 1.2, ...pts.map(p => p.max_load1)));
   const X = t => Math.max(L, Math.min(R, L + (t - start) / 86400000 * (R - L)));
@@ -456,8 +469,8 @@ function loadChart(node, row, end) {
 }
 
 function renderLoad(block) {
-  const rows = ['sandy', 'lechonk'].map(host => arr(block?.hosts).find(r => r.host === host) || {host, server: host === 'sandy' ? 'Sandy' : 'LeChonk'});
-  const body = rows.map(row => {
+  const hosts = ['sandy', 'lechonk'].map(host => rows(block?.hosts).find(r => r.host === host) || {host, server: host === 'sandy' ? 'Sandy' : 'LeChonk'});
+  const body = hosts.map(row => {
     const fresh = row.ok === true && row.as_of && Date.now() - new Date(row.as_of) <= 1200000;  // collector cadence is 15 min
     if (!fresh || ![row.load1, row.load5, row.threads, row.soft_load, row.hard_load].every(isNum)) {
       return `<div class="load-row"><div><strong>${esc(row.server)}</strong><p class="sub">Last nicht verfügbar${row.as_of ? ' · letzter Stand ' + esc(ago(row.as_of)) : ''}</p></div><p class="muted">Keine aktuelle Messung (höchstens 10 Min. alt erforderlich).</p></div>`;
@@ -473,16 +486,16 @@ function renderLoad(block) {
 
 function renderOps() {
   const m = meta('ops'), o = m.data || {};
-  const q0 = o.quota || [], quota = q0.some(q => /^claude-/.test(q.engine)) ? q0.filter(q => q.engine !== 'claude') : q0;
-  const u = o.urgent_7d || {}, jobs = o.jobs || {}, disk = o.disk || [], h = o.health || {};
+  const q0 = rows(o.quota), quota = q0.some(q => /^claude-/.test(q.engine)) ? q0.filter(q => q.engine !== 'claude') : q0;
+  const u = o.urgent_7d || {}, jobs = o.jobs || {}, disk = rows(o.disk), h = o.health || {};
   const fu = h.failed_units || {};
   const fuN = Object.values(fu).reduce((a, b) => a + (b || 0), 0);
   const fullest = disk.filter(d => isNum(d.used_pct)).sort((a, b) => b.used_pct - a.used_pct)[0];
   const hl = `${num(jobs.running)} Agenten-Jobs laufen; ${num(u.forwarded)} dringende Meldungen an dich in 7 Tagen, ${num(u.absorbed)} vom Filter abgefangen${fullest ? `; vollster Server ${fullest.server} mit ${nf(0).format(fullest.used_pct)} %` : ''}.`;
-  const ud = u.daily || [];
+  const ud = tuples(u.daily), jobRows = rows(jobs.list), findings = arr(h.findings);
   mount('ch-urg', n => columns(n, {height: 110, cats: ud.map(r => ({label: new Date(r[0]).toLocaleDateString(LOC, {weekday: 'short', timeZone: 'UTC'}), long: new Date(r[0]).toLocaleDateString(LOC, {weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC'})})), series: [{name: 'Abgefangen', color: '--s-other', values: ud.map(r => r[2])}, {name: 'An dich weitergeleitet', color: '--s1', values: ud.map(r => r[1])}]}));
   return `<section class="sec" id="betrieb"><header><h2>Betrieb</h2><span class="sec-sum">${esc(hl)}</span></header>
-    ${m.error ? `<p class="err-note">${esc(m.error)}</p>` : ''}
+    ${sourceNotes(m)}
     <div class="grid g3">
       ${card({title: `Dringend 7 Tage: ${num(u.forwarded)} weitergeleitet`, sub: `${num(u.absorbed)} vom Dringend-Filter abgefangen`, as_of: u.as_of, error: u.error, maxAge: 180, body: ud.length ? `${legend([{name: 'An dich', color: '--s1'}, {name: 'Abgefangen', color: '--s-other'}])}<div class="chart" id="ch-urg"></div>` : noData()})}
       ${card({title: 'Server-Speicher', sub: 'Systemplatten und LeChonk /home', as_of: disk.map(d => d.as_of).filter(Boolean).sort()[0] || m.as_of, maxAge: 45, body: disk.length ? `<div class="bars">${disk.map(d => `<div class="meter-row"><span>${d.used_pct >= 85 ? '⚠ ' : ''}${esc(d.server)} ${esc(d.path || "/")}</span><span class="num muted">${nf(0).format(d.used_pct)} % · ${num(d.free_gb)} GB frei${isNum(d.total_gb) ? ` / ${d.total_gb >= 1000 ? num(d.total_gb / 1000, 1) + " TB" : num(d.total_gb) + " GB"}` : ""}</span>${meterSVG(d.used_pct / 100, .85, .92)}</div>`).join('')}</div>` : noData()})}
@@ -490,8 +503,8 @@ function renderOps() {
     </div>
     ${renderLoad(o.load)}
     <div class="grid g2">
-      ${card({title: `${num(jobs.running)} Agenten-Jobs laufen`, sub: 'Jobs mit aktivem Prozess', as_of: jobs.as_of || m.as_of, maxAge: 45, body: (jobs.list || []).length ? `<div class="tbl-wrap"><table><thead><tr><th>Job</th><th>Engine</th><th class="r">seit</th></tr></thead><tbody>${jobs.list.slice(0, 8).map(j => `<tr><td>${esc(j.name)}</td><td>${esc(j.engine || '')}</td><td class="r">${j.started ? ago(j.started).replace('vor ', '') : '–'}</td></tr>`).join('')}</tbody></table></div>${jobs.list.length > 8 ? `<details class="more"><summary>Alle ${jobs.list.length} anzeigen</summary><div class="tbl-wrap"><table><tbody>${jobs.list.slice(8).map(j => `<tr><td>${esc(j.name)}</td><td>${esc(j.engine || '')}</td><td class="r">${j.started ? ago(j.started).replace('vor ', '') : '–'}</td></tr>`).join('')}</tbody></table></div></details>` : ''}` : noData('Keine laufenden Jobs gefunden.')})}
-      ${card({title: fuN ? `${fuN} fehlgeschlagene Dienste` : 'Alle Dienste laufen', sub: `Sandy ${num(fu.Sandy)} · LeChonk ${num(fu.LeChonk)} · sandy-prod ${num(fu['sandy-prod'])}`, as_of: h.as_of, maxAge: 90, body: (h.findings || []).length ? `<ul class="reasons">${h.findings.slice(0, 6).map(f => `<li><span class="dot warn" aria-hidden="true"></span><span>${esc(f)}</span></li>`).join('')}</ul>` : `<div class="empty"><span class="big" aria-hidden="true">✓</span><span>Keine offenen Befunde.</span></div>`})}
+      ${card({title: `${num(jobs.running)} Agenten-Jobs laufen`, sub: 'Jobs mit aktivem Prozess', as_of: jobs.as_of || m.as_of, maxAge: 45, body: jobRows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Job</th><th>Engine</th><th class="r">seit</th></tr></thead><tbody>${jobRows.slice(0, 8).map(j => `<tr><td>${esc(j.name)}</td><td>${esc(j.engine || '')}</td><td class="r">${j.started ? ago(j.started).replace('vor ', '') : '–'}</td></tr>`).join('')}</tbody></table></div>${jobRows.length > 8 ? `<details class="more"><summary>Alle ${jobRows.length} anzeigen</summary><div class="tbl-wrap"><table><tbody>${jobRows.slice(8).map(j => `<tr><td>${esc(j.name)}</td><td>${esc(j.engine || '')}</td><td class="r">${j.started ? ago(j.started).replace('vor ', '') : '–'}</td></tr>`).join('')}</tbody></table></div></details>` : ''}` : noData('Keine laufenden Jobs gefunden.')})}
+      ${card({title: fuN ? `${fuN} fehlgeschlagene Dienste` : 'Alle Dienste laufen', sub: `Sandy ${num(fu.Sandy)} · LeChonk ${num(fu.LeChonk)} · sandy-prod ${num(fu['sandy-prod'])}`, as_of: h.as_of, maxAge: 90, body: findings.length ? `<ul class="reasons">${findings.slice(0, 6).map(f => `<li><span class="dot warn" aria-hidden="true"></span><span>${esc(f)}</span></li>`).join('')}</ul>` : `<div class="empty"><span class="big" aria-hidden="true">✓</span><span>Keine offenen Befunde.</span></div>`})}
     </div></section>`;
 }
 

@@ -24,3 +24,10 @@ with `ok`, `server`, `host`, `as_of`, `age_s`, `load1`, `load5`, `threads`, `sof
 chart. A missing host, failed read or snapshot older than twenty minutes (collector runs every 15 min) displays unavailable.
 The chart preserves missing history buckets as gaps; dashed labelled lines show the
 soft and hard limits. Source samples and fixture snapshots stay outside this repository.
+
+Series and row collections are JSON arrays, including when a query failed.
+Partial query failures are recorded in the section data's `source_errors` map,
+keyed by field, with `ok: false`, `error` and an empty `as_of`. An unavailable
+array stays empty. The UI also handles older snapshots where the failure
+object occupied the array field. Run the regression test with
+`node --test tests/failed-snapshot.cjs`.
