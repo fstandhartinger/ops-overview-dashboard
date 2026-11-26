@@ -99,7 +99,7 @@ function paintTipSwatches() { tip.querySelectorAll('i[data-c]').forEach(i => { i
 function legend(items) {
   return `<div class="legend">${items.map(it => `<span><i class="${it.kind || ''}" data-c="${it.color}"></i>${esc(it.name)}</span>`).join('')}</div>`;
 }
-function paintLegends(root) { root.querySelectorAll('.legend i[data-c], .needs i[data-c], .rl i[data-c]').forEach(i => { if (!i.classList.contains('dash')) i.style.background = cssVar(i.dataset.c); }); }
+function paintLegends(root) { root.querySelectorAll('.legend i[data-c], .rl i[data-c]').forEach(i => { if (!i.classList.contains('dash')) i.style.background = cssVar(i.dataset.c); }); }
 
 const charts = []; // {node, draw}
 function mount(id, draw) { charts.push({id, draw}); }
@@ -237,12 +237,9 @@ function sourceNotes(meta) {
 
 function renderHero() {
   const st = S.status || {level: 'warn', headline: 'Status unbekannt', reasons: []};
-  const t = meta('traffic').data?.now || {}, cap = meta('capacity').data || {}, ops = meta('ops').data || {}, mon = meta('money').data || {};
+  const t = meta('traffic').data?.now || {}, cap = meta('capacity').data || {}, mon = meta('money').data || {};
   const tr = meta('traffic');
-  const needsN = arr(ops.needs?.cards).length + arr(ops.needs?.due).length;
-  const expN = arr(ops.needs?.cards_expired).length;
   const icon = {ok: '✓', warn: '!', crit: '×'}[st.level] || '?';
-  const needLine = needsN ? `<p class="needs-line"><a href="#dich"><b>Für dich:</b> ${needsN} offene Karte${needsN === 1 ? '' : 'n'} →</a></p>` : `<p class="needs-line muted">Für dich: nichts offen.</p>`;
   const levelWord = {ok: 'Grün', warn: 'Gelb', crit: 'Rot'}[st.level] || '';
   const pe = st.errors;
   const gwOk = cap.gateway?.ok, att = cap.attesters || {};
@@ -252,7 +249,6 @@ function renderHero() {
     <div>
       <div class="verdict"><div class="verdict-icon" aria-hidden="true">${icon}</div>
         <div><h1 id="verdict-h"><span class="sr">${levelWord}: </span>${esc(st.headline)}</h1><p>${esc(st.summary || '')}</p></div></div>
-      ${needLine}
       ${rows(st.reasons).length ? `<ul class="reasons">${rows(st.reasons).map(r => `<li><span class="dot ${lv(r.level)}" aria-hidden="true"></span><span><span class="sr">${({ok: 'OK', warn: 'Achtung', crit: 'Kritisch', off: 'Info'})[lv(r.level)]}: </span>${esc(r.text)}</span></li>`).join('')}</ul>` : ''}
     </div>
     <div class="kpis">
@@ -261,26 +257,9 @@ function renderHero() {
       ${kpi('Antwortzeit', `${ms(t.p50_ms_1h)} <small>/ ${ms(t.p95_ms_1h)}</small>`, `p50/p95 1 h · 24 h p95 ${ms(t.p95_ms_24h)}`, '', '#kunden', st.latency?.level === 'warn' ? 'warn' : false)}
       ${kpi('API · Prüfknoten', `${gwOk === true ? '<span class="dot ok"></span> online' : gwOk === false ? '<span class="dot crit"></span> gestört' : '–'}`, isNum(att.total) ? `Prüfknoten ${num(att.up)}/${num(att.total)} aktiv` : 'Attester: kein Stand', '', '#kapazitaet', gwOk === false)}
       ${kpi('Verbrauch heute (UTC)', eur(mon.revenue?.usage_value?.today), `7 T ${eur(mon.revenue?.usage_value?.d7, 0)} · Einzahlungen heute ${eur(mon.revenue?.today, 0)}`, sparkSVG(tuples(mon.revenue?.usage_value?.daily_30d).slice(-15, -1).map(d => d[1]), '--s1'), '#geld')}
-      ${kpi('Braucht dich', needsN ? `${needsN} offen` : 'Nichts offen', expN ? `${expN} abgelaufen, unbeantwortet` : 'nur beantwortbare Karten', '', '#dich', needsN > 0 ? 'warn' : false)}
     </div>
   </section>`;
 }
-
-function renderNeeds() {
-  const m = meta('ops'), n = m.data?.needs;
-  const byAge = (a, b) => a.age_h - b.age_h;
-  const cards = arr(n?.cards).slice().sort(byAge), expired = arr(n?.cards_expired).slice().sort(byAge), due = arr(n?.due);
-  const li = (c, quiet) => `<li><span class="pill ${!quiet && c.age_h > 24 ? 'warn' : ''}">#${esc(c.card)}</span><div><div class="n-title">${esc(c.title)}</div><div class="n-meta">${c.source && c.source !== 'unknown' ? esc(c.source) + ' · ' : ''}${c.buttons ? 'mit Knöpfen' : 'Antwort per Text'}</div></div><span class="age">${ageH(c.age_h)}</span></li>`;
-  let body;
-  if (!n) body = noData('Keine Daten zu offenen Karten.');
-  else if (!cards.length && !due.length) body = `<div class="empty"><span class="big" aria-hidden="true">✓</span><div><b>Nichts offen.</b><div class="muted">Keine Karte wartet gerade auf deine Antwort.</div></div></div>`;
-  else body = `<ul class="needs">${cards.map(c => li(c)).join('')}
-    ${due.map(d => `<li><span class="pill warn">fällig</span><div><div class="n-title">${esc(d.title)}</div><div class="n-meta">${esc(d.owner || '')}${d.due ? ' · bis ' + esc(new Date(d.due).toLocaleString(LOC, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin'})) : ''}</div></div><span class="age">${esc(d.id)}</span></li>`).join('')}</ul>`;
-  if (expired.length) body += `<details class="more"><summary>abgelaufen, unbeantwortet: ${expired.length}</summary><p class="muted">Antwortfenster vorbei — eine Antwort weckt keinen Agenten mehr. Nur zur Info.</p><ul class="needs">${expired.map(c => li(c, true)).join('')}</ul></details>`;
-  return `<section class="sec" id="dich"><header><h2>Braucht dich</h2><span class="sec-sum">${cards.length + due.length ? `${cards.length} Karte${cards.length === 1 ? ' wartet' : 'n warten'} auf dich${due.length ? `, ${due.length} fällige Entscheidung${due.length === 1 ? '' : 'en'}` : ''}.` : 'Gerade wartet nichts auf dich.'}</span></header>
-    ${card({title: 'Offene Telegram-Karten &amp; Entscheidungen', sub: 'Nur Karten mit Frage an dich, die du noch beantworten kannst (Antwortfenster offen, nicht erledigt)', as_of: n?.as_of, maxAge: 45, body, error: m.error})}</section>`;
-}
-const ageH = h => !isNum(h) ? '' : h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${nf(h < 10 ? 1 : 0).format(h)} h` : `${Math.round(h / 24)} T`;
 
 function renderMoney() {
   const m = meta('money'), d = m.data || {}, r = d.revenue || {}, sp = d.spend || {}, uv = r.usage_value || {};
@@ -512,7 +491,7 @@ function renderOps() {
 function render() {
   if (!S) return;
   charts.length = 0;
-  const parts = [renderHero, renderNeeds, renderMoney, renderTraffic, renderCapacity, renderSN92, renderOps];
+  const parts = [renderHero, renderMoney, renderTraffic, renderCapacity, renderSN92, renderOps];
   $('#app').innerHTML = parts.map(f => { try { return f(); } catch (e) { console.error(e); return `<p class="err-note">Bereich konnte nicht angezeigt werden (${esc(e.message)}).</p>`; } }).join('');
   paintLegends(document);
   drawAll();
