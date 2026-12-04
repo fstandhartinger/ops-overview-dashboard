@@ -489,10 +489,19 @@ function loadChart(node, row, end) {
   });
 }
 
+function placementLine(p) {
+  // sandy-load-rebalance-20261204: agent sessions per host and the share of job starts placed on LeChonk (24 h)
+  if (!p || p.ok !== true) return '';
+  const s = p.sessions || {};
+  const st = p.starts_24h || {};
+  const share = isNum(p.lechonk_share) ? `${num(p.lechonk_share * 100, 0)} %` : '–';
+  return `<p class="sub">Agenten-Sitzungen jetzt: Sandy <b class="num">${isNum(s.sandy) ? num(s.sandy) : '–'}</b> · LeChonk <b class="num">${isNum(s.lechonk) ? num(s.lechonk) : '–'}</b> · Starts der letzten 24 h auf LeChonk: <b class="num">${share}</b> (${isNum(st.lechonk) ? num(st.lechonk) : '–'} von ${isNum(st.lechonk) && isNum(st.sandy) ? num(st.lechonk + st.sandy) : '–'}${isNum(p.rerouted_24h) && p.rerouted_24h ? `, davon ${num(p.rerouted_24h)} wegen Sandy-Last umgeleitet` : ''})</p>`;
+}
+
 function renderLoad(block) {
   const hosts = ['sandy', 'lechonk'].map(host => rows(block?.hosts).find(r => r.host === host) || {host, server: host === 'sandy' ? 'Sandy' : 'LeChonk'});
   const body = hosts.map(row => {
-    const fresh = row.ok === true && row.as_of && Date.now() - new Date(row.as_of) <= 1200000;  // collector cadence is 15 min
+    const fresh = row.ok === true && row.as_of && Date.now() - new Date(row.as_of) <= 600000;  // load-only refresh every 2 min (sandy-load-rebalance-20261204)
     if (!fresh || ![row.load1, row.load5, row.threads, row.soft_load, row.hard_load].every(isNum)) {
       return `<div class="load-row"><div><strong>${esc(row.server)}</strong><p class="sub">Last nicht verfügbar${row.as_of ? ' · letzter Stand ' + esc(ago(row.as_of)) : ''}</p></div><p class="muted">Keine aktuelle Messung (höchstens 10 Min. alt erforderlich).</p></div>`;
     }
@@ -501,7 +510,7 @@ function renderLoad(block) {
     const end = Date.parse(block.window_end) || Date.now();
     mount(id, n => loadChart(n, row, end));
     return `<div class="load-row"><div><div class="load-heading"><strong>${esc(row.server)}</strong><span class="age">${esc(ago(row.as_of).replace(' min', ' Min.'))}</span></div><p class="load-value ${verdict[0]}">1-min-Last <b class="num">${num(row.load1, 1)}</b> von ${num(row.threads)} Threads</p><p class="sub">5-min-Last ${num(row.load5, 1)} · <span class="pill ${verdict[0]}">${verdict[1]}</span></p></div><div><div class="chart load-chart" id="${id}"></div>${arr(row.history).length ? '' : '<p class="sub">Noch kein Verlauf verfügbar.</p>'}</div></div>`;
-  }).join('');
+  }).join('') + placementLine(block?.placement);
   return card({title: 'Serverlast', sub: 'Letzte 24 h · Linie: Mittelwert · Fläche: Maximum je 10 Min. · Lücken: keine Messung', as_of: block?.as_of, maxAge: 10, id: 'serverlast', body});
 }
 
