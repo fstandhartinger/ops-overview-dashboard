@@ -49,6 +49,7 @@
   const arr = v => (isArr(v) ? v : []);
   const fin = v => typeof v === 'number' && isFinite(v);
   const n0 = v => { const x = +v; return isFinite(x) ? x : 0; };
+  const SMALL = '<5', HIDDEN = '*'; // kleine Zellen: Kontozahl 1–4 bzw. zum Schutz einer „<5“-Zelle verdeckt
   const dn = s => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s == null ? '' : s)); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY : NaN; };
   const instDay = s => { const t = Date.parse(s); return isFinite(t) ? Math.floor(t / DAY) : dn(s); };
   const dmy = n => new Date(n * DAY).toLocaleDateString(LOC, {day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC'});
@@ -127,13 +128,12 @@
       const vis = new Map(); const vd = [];
       for (const r of arr(a.visitors)) { if (!isArr(r)) continue; const d = dn(r[0]); if (!isFinite(d)) continue; getRec(vis, d, 1)[0] += n0(r[1]); vd.push(d); }
       const sd = k => dn(a[k]);
-      // Funnel-Kohorten (ab Collector mit Klick-IDs): Use-Seiten-Sitzungen, Klick-ID-Kohorten, Schätzung, Einstiege je Quelle
-      const uv = new Map(), cids = [], est = new Map(), estAll = new Map(), entries = new Map(), fd = [];
+      // Funnel-Kohorten (Vertrag v2, nur Labels): Use-Seiten-Sitzungen, Klicktag-Kohorten Klick -> Ankunft, Schätzung, Einstiege je Quelle
+      const uv = new Map(), ca = [], est = new Map(), estAll = new Map(), entries = new Map(), fd = [];
       for (const r of arr(a.use_visitors)) { if (!isArr(r)) continue; const d = dn(r[0]); if (!isFinite(d)) continue; const x = getRec(uv, d, 2); x[0] += n0(r[1]); x[1] += Math.min(n0(r[2]), n0(r[1])); fd.push(d); }
-      for (const r of arr(a.cids)) {
+      for (const r of arr(a.click_arrival)) { // [Klicktag, Modell, Klicks, Ankünfte], je (Sitzung, Modell, Tag) dedupliziert
         if (!isArr(r)) continue; const d = dn(r[0]); if (!isFinite(d)) continue;
-        const clicks = n0(r[3]), arrivals = n0(r[4]);
-        cids.push({d, kind: String(r[1]), model: r[2] == null || r[2] === '' ? 'unbekannt' : String(r[2]), clicks, arrivals, matched: Math.min(n0(r[5]), clicks, arrivals)}); fd.push(d);
+        ca.push({d, model: r[1] == null || r[1] === '' ? 'unbekannt' : String(r[1]), clicks: n0(r[2]), arrivals: n0(r[3])}); fd.push(d);
       }
       for (const r of arr(a.arrivals_est)) {
         if (!isArr(r)) continue; const d = dn(r[0]); if (!isFinite(d)) continue; const model = String(r[1] == null ? '' : r[1]);
@@ -146,19 +146,28 @@
       const firstUV = minOf(Array.from(uv.keys()));
       P.ana = {
         as_of: a.as_of, stage, vis, since: {dm: sd('dm_since'), bh: sd('bh_since'), clicks: sd('click_since'), arrivals: sd('arrival_since'),
-          uv: fin(sd('use_visitors_since')) ? sd('use_visitors_since') : firstUV, cid: sd('cid_since'), clickCid: sd('click_cid_since'),
+          uv: fin(sd('use_visitors_since')) ? sd('use_visitors_since') : firstUV, ca: sd('click_arrival_since'), clickDay: sd('click_day_since'), arrDay: sd('arrival_day_since'),
           css: sd('click_session_since'), entries: fin(sd('entries_since')) ? sd('entries_since') : minOf(Array.from(entries.values()).flatMap(m => Array.from(m.keys())))},
         to: a.as_of ? instDay(a.as_of) : maxOf(days.concat(vd, fd)), visFrom: minOf(vd), anyFunnel: days.length > 0,
-        uv, cids, est, estAll, entries, hasEst: isArr(a.arrivals_est),
+        uv, ca, est, estAll, entries, hasEst: isArr(a.arrivals_est),
       };
     }
     const at = stats.attribution;
     if (at && typeof at === 'object') {
       const norm = r => (isArr(r) && isFinite(dn(r[0])) ? {d: dn(r[0]), grp: String(r[1] == null ? 'unknown' : r[1]), model: r[2] == null || r[2] === '' ? 'unknown' : String(r[2]), tier: tierOf(r[3]),
         n: n0(r[4]), t: Math.min(n0(r[5]), n0(r[4])), b: Math.min(n0(r[6]), n0(r[5]), n0(r[4]))} : null); // Kohorten geordnet: n >= t >= b
-      const rows = arr(at.rows).map(norm).filter(Boolean), touch = arr(at.touch_rows).map(norm).filter(Boolean);
+      const rows = arr(at.rows).map(norm).filter(Boolean);
+      // Konten nach Erstkontakt-Tag: nur Fenstersummen je Zeitraum, Kontozahlen 1–4 kommen als „<5“ (verdeckt: „*“).
+      // Eine Zahl 1–4, die trotzdem ankommt, wird hier ebenfalls zu „<5“ (kleine Zellen, rechtliche Bedingung 3).
+      const cnt = v => (v === SMALL || v === HIDDEN ? v : n0(v) > 0 && n0(v) < 5 ? SMALL : n0(v));
+      const windows = {};
+      if (at.touch_windows && typeof at.touch_windows === 'object' && !isArr(at.touch_windows)) {
+        for (const k of Object.keys(at.touch_windows)) {
+          windows[k] = arr(at.touch_windows[k]).filter(isArr).map(c => ({grp: String(c[0]), model: c[1] == null ? '' : String(c[1]), from: dn(c[2]), to: dn(c[3]), n: cnt(c[4]), t: cnt(c[5]), b: cnt(c[6])})).filter(c => fin(c.from) && fin(c.to));
+        }
+      }
       const since = dn(at.since);
-      P.att = {as_of: at.as_of, rows, touch, since: fin(since) ? since : minOf(rows.map(r => r.d)), modelSince: dn(at.model_since), attributionSince: dn(at.attribution_since),
+      P.att = {as_of: at.as_of, rows, windows, since: fin(since) ? since : minOf(rows.map(r => r.d)), modelSince: dn(at.model_since), attributionSince: dn(at.attribution_since),
         touchAvail: at.touch_day_available === true, touchSince: dn(at.touch_day_since), to: at.as_of ? instDay(at.as_of) : maxOf(rows.map(r => r.d))};
     }
     const q = stats.requests;
@@ -190,7 +199,7 @@
     if (P.ana) for (const st of Object.keys(P.ana.stage)) for (const m of P.ana.stage[st].keys()) if (m !== '') ms.add(m);
     if (P.cohort) for (const r of P.cohort.rows) ms.add(r.model);
     if (P.att) for (const r of P.att.rows) if (r.grp === 'bh-use') ms.add(r.model);
-    if (P.ana) for (const r of P.ana.cids) if (r.kind === 'b') ms.add(r.model);
+    if (P.ana) for (const r of P.ana.ca) ms.add(r.model);
     P.modelList = Array.from(ms).sort((x, y) => x.localeCompare(y));
     return P;
   }
@@ -251,8 +260,11 @@
   function gpuWindowUtil(m, w) { let bu = 0, ob = 0; for (let d = w.start; d <= w.end; d++) { const r = m.get(d); if (r) { bu += r[0]; ob += r[1]; } } return {util: ob > 0 ? bu / ob : null, obs: ob}; }
 
   /** Funnel (dm-funnel-measurable-growth, DESIGN.md 5/6): Stufen mit Zählung und Raten zwischen den Stufen.
-   *  Jede Rate trägt ihre Art: 'cohort' (gemessene Kohortenrate, dieselben Klick-IDs bzw. Konten), 'session' (Sitzungen
-   *  mit Use-Klick / Sitzungen der Use-Seiten), 'estimate' (Schätzung) oder 'ratio' (Verhältnis unverbundener Zählungen).
+   *  Vertrag v2: keine Klick- oder Besucherkennung, nur gemeinsame Labels (Klicktag, Modell, Quelle).
+   *  Jede Rate trägt ihre Art: 'daycohort' (Klick -> Ankunft je Klicktag und Modell, beide Seiten je Sitzung, Modell und
+   *  Tag dedupliziert), 'cohort' (dieselben Konten bzw. Konten nach Erstkontakt-Tag), 'session' (Sitzungen mit Use-Klick /
+   *  Sitzungen der Use-Seiten), 'estimate' (Schätzung) oder 'ratio' (Verhältnis unverbundener Zählungen).
+   *  Kontozahlen nach Erstkontakt-Tag kommen nur als Fenstersummen und sind 0, >= 5, „<5“ oder „*“ (verdeckt).
    *  Gemessene Raten und Schätzungen stehen getrennt, nie gemischt. Jede Rate nennt Zähler, Nenner und Zeitraum. */
   const SOURCE_GROUPS = ['bh-use', 'x', 'search', 'ai-assistant', 'partner', 'reax14', 'press', 'listing', 'integ', 'direct', 'other', 'unknown'];
   const GROUP_LABEL = {
@@ -260,8 +272,17 @@
     partner: 'Partner', reax14: 'Kampagne reax14-*', press: 'Kampagne press-*', listing: 'Kampagne listing-*', integ: 'Kampagne integ-*',
     direct: 'Direkt', other: 'Andere Quellen', unknown: 'Unbekannt',
   };
-  function rateOf(kind, num, den, from, to, extra) {
-    return Object.assign({kind, num, den, r: den > 0 ? num / den : null, from, to}, extra || {});
+  function rateOf(kind, num, den, from, to, extra) { // num „<5“/„*“ -> keine Prozentzahl
+    return Object.assign({kind, num, den, r: den > 0 && typeof num === 'number' ? num / den : null, from, to}, extra || {});
+  }
+  /** Klick -> Ankunft je Klicktag: Summe einer Spalte ('clicks'/'arrivals') über [f, t] für ein Modell ('' = alle). */
+  const caSum = (A, mk, f, t, key) => (A ? A.ca.reduce((n, r) => (r.d >= f && r.d <= t && (mk === '' || r.model === mk) ? n + r[key] : n), 0) : 0);
+  /** Fensterzelle nach Erstkontakt-Tag: Gruppensumme (Modell '') oder Modellzelle; fehlt die Modellzelle, sind es 0 Konten. */
+  function touchCell(T, range, grp, mk) {
+    const cells = T && T.touchAvail && range ? T.windows[range] : null; if (!cells) return null;
+    const head = cells.find(c => c.grp === grp && c.model === ''); if (!head) return null;
+    if (!mk) return head;
+    return cells.find(c => c.grp === grp && c.model === mk) || Object.assign({}, head, {model: mk, n: 0, t: 0, b: 0});
   }
   function funnelModel(P, st, rs, todayN) {
     const mk = st.model || '', reg = st.region || 'all';
@@ -274,10 +295,9 @@
     const sumUV = (i, f, t) => { let n = 0; if (A) for (let d = f; d <= t; d++) { const r = A.uv.get(d); if (r) n += r[i]; } return n; };
     const stageMap = (k, m) => (A && A.stage[k] ? A.stage[k].get(m) : null);
     const sumStage = (k, m, f, t) => sumMap(stageMap(k, m), f, t, 0);
-    const cidRows = A ? A.cids.filter(r => r.kind === 'b' && (mk === '' || r.model === mk)) : [];
-    const sumCid = (f, t, key) => cidRows.reduce((n, r) => (r.d >= f && r.d <= t ? n + r[key] : n), 0);
+    const sumCa = (f, t, key) => caSum(A, mk, f, t, key);
     const estMap = A ? (mk ? A.est.get(mk) : A.estAll) : null;
-    const cs = A ? A.since.cid : NaN;
+    const cs = A ? A.since.ca : NaN; // erster Tag, an dem Klicks UND Ankünfte das Tageslabel tragen
 
     // 1. Besucher auf Seiten mit Use-Link
     const vis = mkStage('visitors', 'Besucher auf Seiten mit Use-Link', 'traffic', 'analytics');
@@ -312,8 +332,8 @@
       if (f > aEnd) na(clk, 'Erfassung beginnt nach dem gewählten Zeitraum (ab ' + dmy(A.since.clicks) + ')');
       else {
         clk.avail = true; clk.count = sumStage('clicks', mk, f, aEnd); clk.win = {from: f, to: aEnd}; clk.note = 'Klick-Ereignisse';
-        const cf = Math.max(rs, A.since.clickCid);
-        if (fin(A.since.clickCid) && cf <= aEnd) clk.extra.push({label: 'eindeutige Klick-IDs', n: sumCid(cf, aEnd, 'clicks'), from: cf, to: aEnd});
+        const cf = Math.max(rs, A.since.clickDay);
+        if (fin(A.since.clickDay) && cf <= aEnd) clk.extra.push({label: 'je Sitzung, Modell und Klicktag gezählt', n: sumCa(cf, aEnd, 'clicks'), from: cf, to: aEnd});
       }
     }
     clk.rate = {};
@@ -328,7 +348,7 @@
     }
     stages.push(clk);
 
-    // 3. Ankünfte: eindeutige Klick-IDs (gemessen), davor Sitzung+Modell (Schätzung)
+    // 3. Ankünfte: je Klicktag gemessen (Sitzung+Modell+Tag auf beiden Seiten), davor Sitzung+Modell (Schätzung)
     const arr = mkStage('arrivals', 'Ankünfte auf decisionmodels.io', 'traffic', 'analytics');
     arr.rate = {};
     let arrM = null, arrE = null;
@@ -337,9 +357,8 @@
     else {
       if (fin(cs) && Math.max(rs, cs) <= aEnd) {
         const f = Math.max(rs, cs);
-        arrM = {kind: 'measured', n: sumCid(f, aEnd, 'arrivals'), from: f, to: aEnd, label: 'eindeutige Klick-IDs'};
-        const clicks = sumCid(f, aEnd, 'clicks'), matched = sumCid(f, aEnd, 'matched');
-        arr.rate.measured = rateOf('cohort', matched, clicks, f, aEnd, {orphans: arrM.n - matched, unit: 'Klick-IDs'});
+        arrM = {kind: 'measured', n: sumCa(f, aEnd, 'arrivals'), from: f, to: aEnd, label: 'mit Tageslabel, je Sitzung, Modell und Klicktag'};
+        arr.rate.measured = rateOf('daycohort', arrM.n, sumCa(f, aEnd, 'clicks'), f, aEnd);
       }
       const eTo = fin(cs) ? Math.min(aEnd, cs - 1) : aEnd;
       const eFrom = Math.max(rs, fin(A.since.arrivals) ? A.since.arrivals : -Infinity, fin(A.since.clicks) ? A.since.clicks : -Infinity);
@@ -356,9 +375,9 @@
     if (!arr.avail) arr.rate.why = `Rate nicht gemessen: ${arr.label} ist für diese Auswahl nicht verfügbar (${arr.why}).`;
     else if (!clk.avail) arr.rate.why = `Rate nicht gemessen: ${clk.label} ist für diese Auswahl nicht verfügbar (${clk.why}).`;
     stages.push(arr);
-    const arrivalsIn = (f, t) => { // dedupliziert: Klick-IDs ab cs, Sitzung+Modell davor
+    const arrivalsIn = (f, t) => { // dedupliziert: Sitzung+Modell+Klicktag ab cs, Sitzung+Modell davor
       let n = 0;
-      if (fin(cs)) n += sumCid(Math.max(f, cs), t, 'arrivals');
+      if (fin(cs)) n += sumCa(Math.max(f, cs), t, 'arrivals');
       const eTo = fin(cs) ? Math.min(t, cs - 1) : t;
       if (A && A.hasEst) n += sumMap(estMap, Math.max(f, fin(A.since.arrivals) ? A.since.arrivals : -Infinity), eTo, 0);
       return n;
@@ -390,11 +409,11 @@
     else if (!sg.avail) sg.rate.why = `Rate nicht gemessen: ${sg.label} ist für diese Auswahl nicht verfügbar (${sg.why}).`;
     else {
       const hi = Math.min(aEnd, cEnd);
-      const touchFrom = T && T.touchAvail && fin(T.touchSince) && fin(cs) ? Math.max(rs, T.touchSince, cs) : NaN;
-      if (fin(touchFrom) && touchFrom <= hi) {
-        const trows = T.touch.filter(r => r.grp === 'bh-use' && (mk === '' || r.model === mk));
-        const num = trows.reduce((n, r) => (r.d >= touchFrom && r.d <= hi ? n + r.n : n), 0);
-        sg.rate.measured = rateOf('cohort', num, sumCid(touchFrom, hi, 'arrivals'), touchFrom, hi, {unit: 'Ankünfte (Klick-IDs)'});
+      // gemessen: Konten mit Erstkontakt-Tag im Fenster (Zelle des Collectors) / Ankünfte mit Tageslabel im selben Fenster
+      const cell = touchCell(T, st.range, 'bh-use', mk);
+      const tHi = cell ? Math.min(cell.to, aEnd) : NaN;
+      if (cell && fin(A.since.arrDay) && A.since.arrDay <= cell.from && cell.from <= tHi) {
+        sg.rate.measured = rateOf('cohort', cell.n, sumCa(cell.from, tHi, 'arrivals'), cell.from, tHi, {touch: true});
       } else {
         const cov = Math.min(fin(A.since.arrivals) ? A.since.arrivals : Infinity, fin(cs) ? cs : Infinity);
         const f = Math.max(regFrom, cov);
@@ -434,12 +453,23 @@
           if (f <= aEnd) arrivals = {parts: [{kind: 'count', n: sumMap(A.entries.get(k), f, aEnd, 0), from: f, to: aEnd, label: 'Einstiegssitzungen'}]};
         }
       }
-      if (!g.n && !arrivals) continue;
-      out.push({grp: k, label: GROUP_LABEL[k] || k, n: g.n, arrivals,
+      // Ankunft -> Registrierung nach Erstkontakt-Tag (gemessen, kleine Zellen als „<5“): Use-Button gegen Ankünfte mit
+      // Tageslabel, andere Quellen gegen Einstiegssitzungen derselben Quellgruppe im selben Fenster
+      let touch = null;
+      const c = A && reg === 'all' && (!mk || k === 'bh-use') ? touchCell(T, st.range, k, mk) : null;
+      if (c) {
+        const hi = Math.min(c.to, aEnd);
+        const den = k === 'bh-use' ? (fin(A.since.arrDay) && A.since.arrDay <= c.from ? caSum(A, mk, c.from, hi, 'arrivals') : null)
+          : (fin(A.since.entries) && A.since.entries <= c.from ? sumMap(A.entries.get(k), c.from, hi, 0) : null);
+        if (den != null && c.from <= hi) touch = rateOf('cohort', c.n, den, c.from, hi);
+      }
+      if (!g.n && !arrivals && !(touch && (touch.den > 0 || touch.num !== 0))) continue;
+      out.push({grp: k, label: GROUP_LABEL[k] || k, n: g.n, arrivals, touch,
         topup: rateOf('cohort', g.t, g.n, from, end), billed: rateOf('cohort', g.b, g.t, from, end)});
     }
     const unknownEarly = T.rows.reduce((n, r) => (r.grp === 'unknown' && r.d >= from && r.d <= end && fin(T.attributionSince) && r.d < T.attributionSince && (!mk || r.model === mk) && (reg === 'all' || r.tier === reg) ? n + r.n : n), 0);
-    return {avail: true, rows: out, from, to: end, unknownEarly, age: {youngest: Math.max(0, todayN - end), oldest: todayN - from}};
+    return {avail: true, rows: out, from, to: end, unknownEarly, age: {youngest: Math.max(0, todayN - end), oldest: todayN - from},
+      touchMeasured: out.some(r => r.touch)};
   }
 
   /* ---------- Fabrik ---------- */
@@ -626,14 +656,14 @@
       return out.join('');
     }
     function funnelCard(stats, P, ctx) {
-      const sel = P.modelList.includes(st.model) ? st.model : ''; const stState = Object.assign({}, st, {model: sel});
+      const sel = P.modelList.includes(st.model) ? st.model : ''; const stState = Object.assign({}, st, {model: sel, range: ctx.range.k});
       const F = funnelModel(P, stState, ctx.rs, ctx.today);
       const regs = [{k: 'all', label: 'Alle'}, {k: 'eu', label: 'EU'}, {k: 'global', label: 'Global'}, {k: 'unknown', label: 'Unbekannt'}];
       const ctl = `<div class="bs-ctl">${modelSelect(P, 'fun')}${seg('region', 'Region', regs, st.region)}</div>`;
       const maxCount = Math.max(0, ...F.stages.map(s => s.count || 0));
       let html = '';
       F.stages.forEach((s, i) => {
-        if (i === 0) html += '<li class="bs-grp"><b>Traffic</b> <span class="muted">Besuch, Klick und Ankunft · ab Klick-ID gemessene Kohorten, davor Schätzungen</span></li>';
+        if (i === 0) html += '<li class="bs-grp"><b>Traffic</b> <span class="muted">Besuch, Klick und Ankunft · ab Tageslabel je Klicktag gemessen, davor Schätzungen</span></li>';
         if (i === 3) html += '<li class="bs-grp"><b>Konten</b> <span class="muted">dieselben Konten: Kohortenraten der Registrierten' + (F.reg !== 'all' ? ' · Region ' + esc(TIER_NAME[F.reg]) : '') + '</span></li>';
         if (i > 0) html += rateLines(s, F.stages[i - 1], ctx);
         const color = s.group === 'traffic' ? '--s1' : '--s3';
@@ -648,8 +678,9 @@
       const fe = stats.analytics && stats.analytics.source_errors && stats.analytics.source_errors.funnel;
       const failNote = fe ? `<p class="bs-note bs-err">${esc(typeof fe === 'string' ? fe : fe.error || 'Funnel-Kohorten derzeit nicht verfügbar')} · es gilt der letzte gespeicherte Stand</p>` : '';
       const help = `<details class="more"><summary>So lesen</summary><div class="bs-help">`
-        + '<p><b>Gemessen</b> heißt: Zähler und Nenner gehören zu denselben Klick-IDs, Sitzungen oder Konten (Kohorte). Ein Use-Klick bekommt eine Klick-ID mit dem Klicktag; jede Ankunft wird je Klick-ID nur einmal gezählt, auch nach Neuladen. Kohorten zählen nach dem Klicktag.</p>'
-        + '<p><b>Schätzung</b> heißt: Zählungen aus demselben Zeitfenster, ohne gemeinsame Kennung (vor den Klick-IDs: Ankünfte als eindeutige Paare aus Sitzung und Modell). <b>Verhältnis, nicht verbunden</b>: Klick-Ereignisse je Besuchersitzung, solange Klicks keiner Sitzung zugeordnet sind.</p>'
+        + '<p><b>Gemessen</b> heißt: Zähler und Nenner gehören zur selben Kohorte, ohne Kennung für Klick oder Person. Klick → Ankunft: Der Use-Link trägt den UTC-Klicktag als Label (für alle Klicks dieses Tages gleich). Klicks und Ankünfte zählen je Sitzung, Modell und Klicktag einmal, auch nach Neuladen; die Rate vergleicht beide Zählungen je Klicktag und Modell. Ankunft → Registrierung: Konten mit diesem Erstkontakt-Tag gegen Ankünfte bzw. Einstiegssitzungen desselben Tages.</p>'
+        + '<p><b>Kleine Zellen</b>: Kontozahlen nach Erstkontakt-Tag von 1 bis 4 erscheinen als „&lt;5“, ohne Prozentzahl. „verdeckt“ schützt eine solche Zelle davor, aus der Summe errechnet zu werden.</p>'
+        + '<p><b>Schätzung</b> heißt: Zählungen aus demselben Zeitfenster, ohne gemeinsames Label (vor dem Tageslabel: Ankünfte als eindeutige Paare aus Sitzung und Modell). <b>Verhältnis, nicht verbunden</b>: Klick-Ereignisse je Besuchersitzung, solange Klicks keiner Sitzung zugeordnet sind.</p>'
         + '<p>Registrierungen stammen aus Konten mit Benchmark-Heaven-Use als Quelle. Webdaten und Konten werden nie zeilenweise verbunden; sie treffen sich nur über Tag, Modell und Quelle. Ein Konto zählt zur Abrechnungsstufe, wenn seine erste positive Abrechnung ab der ersten Einzahlung stattfand. Junge Kohorten konvertieren noch: eine Rate von 0 % bei wenigen Tagen Alter ist kein Endstand.</p>'
         + '<p>Gesamt-Zeilen (ohne Modell) werden nie mit Modellzeilen addiert. Regionen beziehen sich auf den Tarif der ersten positiven Abrechnung.</p></div></details>';
       const tableRows = F.stages.map(s => `<tr><th scope="row">${esc(s.label)}</th><td class="r">${s.avail ? num(s.count) : '–'}</td><td>${tableRate(s.rate)}</td></tr>`).join('');
@@ -657,15 +688,18 @@
       return C(stats, ['analytics', 'billing', 'attribution'].filter(k => k !== 'attribution' || stats.attribution || (stats.errors && stats.errors.attribution)),
         {title, id: 'funnel', sub: `Zeitraum: ${ctx.range.label} · Quellen: ${srcTag('analytics')} und ${P.att ? srcTag('attribution') : srcTag('billing')} (Kohorten)`, body: ctl + failNote + `<ul class="rl bs-fun">${html}</ul>` + table + help, cls: 'span2'});
     }
-    const BADGE = {cohort: ['meas', 'gemessen'], session: ['meas', 'gemessen'], measured: ['meas', 'gemessen'], estimate: ['est', 'Schätzung'], ratio: ['ratio', 'Verhältnis, nicht verbunden'], count: ['cnt', 'Zählung']};
+    const BADGE = {cohort: ['meas', 'gemessen'], daycohort: ['meas', 'gemessen (Klicktag)'], session: ['meas', 'gemessen'], measured: ['meas', 'gemessen'], estimate: ['est', 'Schätzung'], ratio: ['ratio', 'Verhältnis, nicht verbunden'], count: ['cnt', 'Zählung']};
     const badge = (kind, text) => { const b = BADGE[kind] || BADGE.count; return `<span class="bs-badge ${b[0]}">${esc(text || b[1])}</span>`; };
     /** Erfassung beginnt im Zeitraum -> „seit <Datum>“ (gemeinsamer Zeitraum), sonst „von–bis“ */
     const winText = (w, ctx) => (w.from > ctx.rs ? `seit ${dmy(w.from)}${w.to < ctx.today ? ' bis ' + dmy(w.to) : ''}` : `${dmy(w.from)}–${dmy(w.to)}`);
     const fmtP = r => (r === 0 ? '0 %' : pct(r, r < .1 ? 2 : 1));
-    /** "x % (k von N)"; 0/0 -> "noch keine <noun> (0 von 0)"; Schätzung/Verhältnis über 100 % -> keine Prozentzahl */
+    /** "x % (k von N)"; „<5 von N“ ohne Prozentzahl; 0/0 -> "noch keine <noun> (0 von 0)"; über 100 % (nicht dieselben
+     *  Personen) -> keine Prozentzahl */
     function rateValue(R, noun) {
+      if (R.num === SMALL) return `&lt;5 von ${num(R.den)}`;
+      if (R.num === HIDDEN) return `verdeckt von ${num(R.den)} (Schutz kleiner Zellen)`;
       if (!(R.den > 0)) return `noch keine ${noun || 'Werte'}${R.kind === 'cohort' ? ' in dieser Kohorte' : ' im Zeitraum'} (0 von 0)`;
-      if (R.num > R.den && (R.kind === 'estimate' || R.kind === 'ratio')) return `${num(R.num)} zu ${num(R.den)} (über 100 %: verschiedene Zählregeln, nicht verbunden)`;
+      if (R.num > R.den && (R.kind === 'estimate' || R.kind === 'ratio' || R.kind === 'daycohort')) return `${num(R.num)} zu ${num(R.den)} (über 100 %: verschiedene Zählregeln, nicht verbunden)`;
       return `${fmtP(R.r)} (${num(R.num)} von ${num(R.den)})`;
     }
     const ageText = a => (a ? `Kohorte ${a.youngest}–${a.oldest} Tage alt${a.youngest < 30 ? ' (junge Kohorten konvertieren noch)' : ''}` : '');
@@ -676,8 +710,8 @@
       if (r.measured) {
         const R = r.measured;
         if (s.k === 'clicks') li('', `${badge('session')} ${rateValue(R, 'Sitzungen')} Sitzungen mit Use-Klick unter den Sitzungen der Use-Seiten · ${w(R)}`);
-        else if (s.k === 'arrivals') li('', `${badge('cohort')} ${rateValue(R, 'Klick-IDs')} der Klick-IDs kamen auf decisionmodels.io an · Klicktage ${w(R)}${R.orphans > 0 ? ` · ${num(R.orphans)} Ankünfte ohne erfassten Klick zählen nicht in der Rate` : ''}`);
-        else if (s.k === 'signups') li('', `${badge('cohort')} ${rateValue(R, 'Ankünfte')} Ankünfte (Klick-IDs) mit Registrierung desselben Erstkontakt-Tages · ${w(R)}`);
+        else if (s.k === 'arrivals') li('', `${badge('daycohort')} ${rateValue(R, 'Use-Klicks')} Ankünfte mit Tageslabel je Use-Klick desselben Klicktags und Modells (beide Seiten je Sitzung, Modell und Tag gezählt) · Klicktage ${w(R)}`);
+        else if (s.k === 'signups') li('', `${badge('cohort')} ${rateValue(R, 'Ankünfte')} Konten mit Erstkontakt-Tag im Zeitraum je Ankunft mit Tageslabel · ${w(R)} · Kontozahlen 1–4 als „&lt;5“`);
         else li(R.den > 0 && R.num === 0 ? 'bs-zero' : '', `${badge('cohort', 'Kohorte')} ${rateValue(R, R.noun)}${R.den > 0 ? (s.k === 'topup' ? ' Registrierte mit erster Einzahlung' : ' Einzahler mit erster Abrechnung danach') : ''} · ${w(R)} · ${esc(ageText(R.age))}`);
       }
       if (r.estimate) {
@@ -699,17 +733,20 @@
     }
     function sourceCard(stats, P, ctx) {
       const sel = P.modelList.includes(st.model) ? st.model : '';
-      const M = sourceModel(P, Object.assign({}, st, {model: sel}), ctx.rs, ctx.today);
+      const M = sourceModel(P, Object.assign({}, st, {model: sel, range: ctx.range.k}), ctx.rs, ctx.today);
       const keys = ['attribution', 'analytics'];
       const title = 'Funnel nach Quelle' + (sel ? ': ' + esc(modelLabel(sel)) : '') + (st.region !== 'all' ? ' · ' + esc(TIER_NAME[st.region]) : '');
       if (!M.avail) return C(stats, keys, {title, id: 'funnel-sources', body: noData(stats.errors && stats.errors.attribution ? 'Quelle Konto-Kohorten liefert gerade keine Daten.' : M.why), cls: 'span2'});
-      const cell = R => (R.den > 0 ? `${fmtP(R.r)}<div class="small">${num(R.num)} von ${num(R.den)}</div>` : `<span class="muted">noch keine</span><div class="small">0 von 0</div>`);
+      const cell = R => (R.num === SMALL ? `&lt;5<div class="small">von ${num(R.den)}</div>` : R.num === HIDDEN ? `verdeckt<div class="small">von ${num(R.den)}</div>`
+        : R.den > 0 ? `${fmtP(R.r)}<div class="small">${num(R.num)} von ${num(R.den)}</div>` : `<span class="muted">noch keine</span><div class="small">0 von 0</div>`);
+      const touchCellHtml = R => (R ? cell(R) + `<div class="small">${esc(winText(R, ctx))}</div>` : '<span class="muted">–</span>');
       const arrCell = a => (a ? a.parts.map(p => `${num(p.n)} ${badge(p.kind)}`).join('<br>') : '<span class="muted">–</span>');
-      const rows = M.rows.map(r => `<tr><th scope="row">${esc(r.label)}</th><td class="r">${arrCell(r.arrivals)}</td><td class="r">${num(r.n)}</td><td class="r">${cell(r.topup)}</td><td class="r">${cell(r.billed)}</td></tr>`).join('');
+      const tcol = M.touchMeasured;
+      const rows = M.rows.map(r => `<tr><th scope="row">${esc(r.label)}</th><td class="r">${arrCell(r.arrivals)}</td>${tcol ? `<td class="r">${touchCellHtml(r.touch)}</td>` : ''}<td class="r">${num(r.n)}</td><td class="r">${cell(r.topup)}</td><td class="r">${cell(r.billed)}</td></tr>`).join('');
       const unknown = `„Unbekannt“: Konten ohne gespeicherte Quelle. Gründe: Registrierung vor dem ${fin(P.att.attributionSince) ? dmy(P.att.attributionSince) : '10.11.2026'} (davor wurde keine Quelle gespeichert${M.unknownEarly ? `, ${num(M.unknownEarly)} Konten im Zeitraum` : ''}), GPC/DNT (dann wird bewusst nichts übertragen) oder ein Besuch ohne Labels und ohne Referrer.`;
-      const body = `<div class="tbl-wrap"><table class="bs-tbl"><thead><tr><th>Quelle</th><th class="r">Ankünfte</th><th class="r">Registrierungen</th><th class="r">→ erste Einzahlung</th><th class="r">→ erste Abrechnung</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="muted">Keine Registrierungen im Zeitraum</td></tr>'}</tbody></table></div>`
+      const body = `<div class="tbl-wrap"><table class="bs-tbl"><thead><tr><th>Quelle</th><th class="r">Ankünfte</th>${tcol ? '<th class="r">Ankunft → Registrierung (Erstkontakt-Tag)</th>' : ''}<th class="r">Registrierungen</th><th class="r">→ erste Einzahlung</th><th class="r">→ erste Abrechnung</th></tr></thead><tbody>${rows || `<tr><td colspan="${tcol ? 6 : 5}" class="muted">Keine Registrierungen im Zeitraum</td></tr>`}</tbody></table></div>`
         + `<p class="bs-note">Kohorte: Registrierungen ${esc(winText(M, ctx))}, ${esc(ageText(M.age))}. Raten beziehen sich auf dieselben Konten.</p>`
-        + `<p class="bs-note">Ankünfte: beim Use-Button gemessen über Klick-IDs bzw. als Schätzung davor; bei anderen Quellen Einstiegssitzungen auf decisionmodels.io (Zählung, nicht mit Konten verbunden).${P.att.touchAvail ? '' : ' Der Erstkontakt-Tag der Konten fehlt noch, daher keine gemessene Rate Ankunft → Registrierung je Quelle.'}</p>`
+        + `<p class="bs-note">Ankünfte: beim Use-Button mit Tageslabel je Sitzung, Modell und Klicktag gezählt bzw. als Schätzung davor; bei anderen Quellen Einstiegssitzungen auf decisionmodels.io (Zählung, nicht mit Konten verbunden).${tcol ? ' Ankunft → Registrierung: Konten nach Erstkontakt-Tag je Ankunft bzw. Einstiegssitzung im selben Fenster; Kontozahlen 1–4 erscheinen als „&lt;5“ ohne Prozentzahl.' : P.att.touchAvail ? ' Für diesen Zeitraum liegt noch keine Fenstersumme nach Erstkontakt-Tag vor.' : ' Der Erstkontakt-Tag der Konten fehlt noch, daher keine gemessene Rate Ankunft → Registrierung je Quelle.'}</p>`
         + `<p class="bs-note">${esc(unknown)}</p>`;
       return C(stats, keys, {title, id: 'funnel-sources', sub: `Zeitraum: ${ctx.range.label} · Quelle je Konto aus signup_source/medium/campaign · ${srcTag('attribution')}`, body, cls: 'span2'});
     }
@@ -787,7 +824,7 @@
       add('analytics', A ? [c('DM-Besucher', A.dm_since), c('Benchmark-Heaven-Besucher', A.bh_since), c('Klicks', A.click_since), c('Ankünfte', A.arrival_since)].join('<br>') : '<span class="muted">keine Daten</span>');
       const T = stats.attribution;
       if (T || (stats.errors && stats.errors.attribution)) add('attribution', T ? [c('Konten nach Quelle', T.since), c('Quelle gespeichert', T.attribution_since), c('Modellzuordnung', T.model_since), T.touch_day_available ? c('Erstkontakt-Tag', T.touch_day_since) : '<span class="muted">Erstkontakt-Tag noch nicht gespeichert</span>'].join('<br>') : '<span class="muted">keine Daten</span>');
-      if (A && (A.use_visitors || A.cids)) add('analytics', [c('Sitzungen der Use-Seiten', A.use_visitors_since), c('Klicks mit Sitzung', A.click_session_since), c('Klick-IDs (Klick und Ankunft)', A.cid_since)].join('<br>'));
+      if (A && (A.use_visitors || A.click_arrival)) add('analytics', [c('Sitzungen der Use-Seiten', A.use_visitors_since), c('Klicks mit Sitzung', A.click_session_since), c('Klicks mit Tageslabel', A.click_day_since), c('Ankünfte mit Tageslabel', A.arrival_day_since)].join('<br>'));
       add('requests', Q ? c('Anfragen', Q.since) : '<span class="muted">keine Daten</span>');
       add('gpu', G ? c('Auslastung', G.since) : '<span class="muted">keine Daten</span>');
       const all = ['billing', 'analytics', 'requests', 'gpu'].map(k => stats[k] && stats[k].as_of).filter(Boolean).sort((x, y) => Date.parse(x) - Date.parse(y))[0];

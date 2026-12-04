@@ -42,16 +42,22 @@ re-serve the last authenticated snapshot after a redeploy. Test the frontend
 with `node --test tests/*.cjs`.
 
 Funnel cohort rates (snapshot fields, all optional; older snapshots degrade to labelled
-estimates and ratios). `stats.analytics` may carry `use_visitors` (`[day, sessions on pages
-that render a Use link, of which with a Use click]`), `click_join` (`[day, click events,
-click events in a session with a pageview]`), `cids` (`[click day from the click id, kind,
-model, distinct click ids, distinct arrival ids, ids with both]`), `arrivals_est`
-(`[day, model, distinct session+model pairs]`), `entries` (`[day, source group, entry
-sessions]`) and the coverage starts `use_visitors_since`, `click_session_since`,
-`click_cid_since`, `arrival_cid_since`, `cid_since`, `entries_since`. `stats.attribution`
-carries account cohorts per source group: `rows` (`[sign-up day, group, model, tier,
-accounts, with first top-up, with first billed request after it]`), `touch_rows` (same,
-keyed by first-touch day once accounts store it), `since`, `model_since`,
-`attribution_since`, `touch_day_available`, `touch_day_since`. Rates are labelled
-measured (same click ids, sessions or accounts), estimate or unconnected ratio and always
-show numerator, denominator and period.
+estimates and ratios). No click or visitor identifier exists anywhere: the funnel meets
+only through shared labels (UTC click day, model, source group). `stats.analytics` may
+carry `use_visitors` (`[day, sessions on pages that render a Use link, of which with a
+Use click]`), `click_join` (`[day, click events, click events in a session with a
+pageview]`), `click_arrival` (`[click day, model, Use clicks, tagged arrivals]`, both
+sides counted once per Umami session, model and day; the arrival side uses the day label
+carried by the link), `arrivals_est` (`[day, model, distinct session+model pairs]`),
+`entries` (`[day, source group, entry sessions]`) and the coverage starts
+`use_visitors_since`, `click_session_since`, `click_day_since`, `arrival_day_since`,
+`click_arrival_since` (both sides labelled), `entries_since`. `stats.attribution` carries
+account cohorts per source group: `rows` (`[sign-up day, group, model, tier, accounts,
+with first top-up, with first billed request after it]`), `touch_windows` (per dashboard
+range key: `[group, model, from, to, accounts, with first top-up, billed]` summed by
+first-touch day; model `''` is the group total; every account count 1-4 is the string
+`"<5"`, a cell hidden to protect a single `"<5"` sibling is `"*"`), `since`,
+`model_since`, `attribution_since`, `touch_day_available`, `touch_day_since`. Rates are
+labelled measured (same click-day cohort, sessions or accounts), estimate or unconnected
+ratio and always show numerator, denominator and period; a `"<5"` numerator is shown as
+"<5 von N" without a percentage.

@@ -145,17 +145,18 @@ function funnelStats(over = {}) {
 }
 // ---------- Funnel (dm-funnel-measurable-growth): alte Snapshots degradieren, neue Kohortenraten ----------
 const T26 = I.dn('2026-11-26'), R30 = T26 - 29, R7 = T26 - 6;
-const FM = (stats, st = {}, rs = R30) => I.funnelModel(I.prep(stats), Object.assign({model: '', region: 'all'}, st), rs, T26);
-/** Neuer Snapshot: Klick-IDs ab 22.11., Klicks mit Sitzung ab 24.11., Schätzung (Sitzung+Modell) ab 10.11. */
+const FM = (stats, st = {}, rs = R30) => I.funnelModel(I.prep(stats), Object.assign({model: '', region: 'all', range: '30'}, st), rs, T26);
+/** Neuer Snapshot (Vertrag v2, nur Labels): Tageslabel auf Klick und Ankunft ab 22.11., Klicks mit Sitzung ab 24.11.,
+ *  Schätzung (Sitzung+Modell) ab 10.11. */
 function cohortStats(over = {}, aOver = {}, tOver = {}) {
-  const f = [], uv = [], cj = [], cids = [], est = [], ent = [], rows = [];
+  const f = [], uv = [], cj = [], ca = [], est = [], ent = [], rows = [];
   for (let d = I.dn('2026-10-20'); d <= T26; d++) {
     const D = day(d);
     f.push([D, '', 'visitors', 300]);
     if (d >= I.dn('2026-11-01')) { f.push([D, '', 'clicks', 10], [D, 'm1', 'clicks', 4]); uv.push([D, 100, d >= I.dn('2026-11-24') ? 8 : 0]); cj.push([D, 10, d >= I.dn('2026-11-24') ? 9 : 0]); }
     if (d >= I.dn('2026-11-10')) f.push([D, '', 'arrivals', 9], [D, 'm1', 'arrivals', 3]);
     if (d >= I.dn('2026-11-10') && d < I.dn('2026-11-22')) est.push([D, 'm1', 2], [D, 'm2', 4]);
-    if (d >= I.dn('2026-11-22')) cids.push([D, 'b', 'm1', 4, 3, 2], [D, 'b', 'm2', 6, 3, 3]);
+    if (d >= I.dn('2026-11-22')) ca.push([D, 'm1', 4, 3], [D, 'm2', 6, 3]);
     if (d >= I.dn('2026-11-01')) ent.push([D, 'x', 5], [D, 'direct', 7]);
     if (d >= I.dn('2026-11-01')) rows.push([D, 'bh-use', 'm1', 'eu', 1, 0, 0], [D, 'unknown', '', 'unknown', 2, 1, 0]);
   }
@@ -163,13 +164,19 @@ function cohortStats(over = {}, aOver = {}, tOver = {}) {
   return stats0(Object.assign({
     billing: {as_of: asof, since: '2026-09-01', daily: [['2026-11-20', 'eu', 1, 0, 0]], models: [], cohort: [], cohort_since: '2026-11-01', cohort_model_since: '2026-11-01'},
     analytics: Object.assign({as_of: asof, dm_since: '2026-10-20', bh_since: '2026-10-20', click_since: '2026-11-01', arrival_since: '2026-11-10',
-      visitors: [['2026-11-20', 100]], funnel: f, use_visitors: uv, click_join: cj, cids, arrivals_est: est, entries: ent,
-      use_visitors_since: '2026-11-01', click_session_since: '2026-11-24', click_cid_since: '2026-11-22', arrival_cid_since: '2026-11-22', cid_since: '2026-11-22', entries_since: '2026-11-01'}, aOver),
-    attribution: Object.assign({as_of: asof, since: '2026-11-01', model_since: '2026-11-01', attribution_since: '2026-11-10', touch_day_available: false, touch_day_since: null, rows, touch_rows: []}, tOver),
+      visitors: [['2026-11-20', 100]], funnel: f, use_visitors: uv, click_join: cj, click_arrival: ca, arrivals_est: est, entries: ent,
+      use_visitors_since: '2026-11-01', click_session_since: '2026-11-24', click_day_since: '2026-11-22', arrival_day_since: '2026-11-22', click_arrival_since: '2026-11-22', entries_since: '2026-11-01'}, aOver),
+    attribution: Object.assign({as_of: asof, since: '2026-11-01', model_since: '2026-11-01', attribution_since: '2026-11-10', touch_day_available: false, touch_day_since: null, rows, touch_windows: {}}, tOver),
   }, over));
 }
 
-test('Funnel alt (Snapshot ohne Klick-IDs): alle BH-Seiten, Verhältnis nicht verbunden, Schätzungen, Kohorte gemessen', () => {
+/** Fensterzellen nach Erstkontakt-Tag, wie der Collector sie liefert (kleine Zellen schon als „<5“ bzw. „*“). */
+const TW = {'30': [['bh-use', '', '2026-11-25', '2026-11-26', 7, '<5', 0], ['bh-use', 'm1', '2026-11-25', '2026-11-26', '<5', 0, 0],
+  ['bh-use', 'unknown', '2026-11-25', '2026-11-26', '*', '<5', 0], ['x', '', '2026-11-25', '2026-11-26', '<5', 0, 0],
+  ['direct', '', '2026-11-25', '2026-11-26', 0, 0, 0]]};
+const touchedStats = (tw = TW) => cohortStats({}, {}, {touch_day_available: true, touch_day_since: '2026-11-25', touch_windows: tw});
+
+test('Funnel alt (Snapshot ohne Tageslabel): alle BH-Seiten, Verhältnis nicht verbunden, Schätzungen, Kohorte gemessen', () => {
   const F = FM(funnelStats());
   const [v, c, a, s, t, b] = F.stages;
   assert.match(v.label, /alle BH-Seiten/); assert.equal(v.count, 100 * 30); assert.match(v.note, /noch nicht vor/);
@@ -192,27 +199,46 @@ test('Funnel A: Basis = Seiten mit Use-Link, alle BH-Seiten als Nebenzeile, Sitz
   const m = FM(cohortStats(), {model: 'm1'}).stages;
   assert.equal(m[0].avail, false); assert.match(m[0].why, /keinem Modell zuordenbar/); assert.match(m[1].rate.why, /keinem Modell/);
 });
-test('Funnel B: Klick→Ankunft als Kohorte eindeutiger Klick-IDs ab Klick-ID-Start, davor Schätzung (Sitzung+Modell) getrennt', () => {
+test('Funnel B: Klick→Ankunft je Klicktag und Modell ab Tageslabel auf beiden Seiten, davor Schätzung (Sitzung+Modell) getrennt', () => {
   const F = FM(cohortStats()); const a = F.stages[2];
   const M = a.rate.measured, E = a.rate.estimate;
-  assert.equal(M.kind, 'cohort'); assert.equal(M.from, I.dn('2026-11-22')); assert.equal(M.den, 10 * 5); assert.equal(M.num, 5 * 5); assert.equal(M.orphans, 1 * 5);
+  assert.equal(M.kind, 'daycohort'); assert.equal(M.from, I.dn('2026-11-22')); assert.equal(M.den, 10 * 5); assert.equal(M.num, 6 * 5);
   assert.equal(E.kind, 'estimate'); assert.equal(E.from, I.dn('2026-11-10')); assert.equal(E.to, I.dn('2026-11-21')); assert.equal(E.num, 6 * 12); assert.equal(E.den, 10 * 12);
   assert.deepEqual(a.parts.map(p => [p.kind, p.n]), [['measured', 6 * 5], ['estimate', 6 * 12]]);
-  const w7 = FM(cohortStats(), {}, I.dn('2026-11-23')).stages[2]; // Zeitraum ganz in der Klick-ID-Erfassung
+  const w7 = FM(cohortStats(), {}, I.dn('2026-11-23')).stages[2]; // Zeitraum ganz in der Tageslabel-Erfassung
   assert.equal(w7.rate.estimate, undefined); assert.equal(w7.parts.length, 1);
-  const pm = FM(cohortStats(), {model: 'm1'}).stages[2].rate.measured; assert.equal(pm.num, 2 * 5); assert.equal(pm.den, 4 * 5);
-  // Klick-IDs erst auf einer Seite (Ankünfte noch ohne ID): keine gemessene Rate, keine falsche 0 %
-  const half = FM(cohortStats({}, {cid_since: null, arrival_cid_since: null})).stages[2];
+  const pm = FM(cohortStats(), {model: 'm1'}).stages[2].rate.measured; assert.equal(pm.num, 3 * 5); assert.equal(pm.den, 4 * 5);
+  // Tageslabel erst auf einer Seite (Ankünfte noch ohne Label): keine gemessene Rate, keine falsche 0 %
+  const half = FM(cohortStats({}, {click_arrival_since: null, arrival_day_since: null})).stages[2];
   assert.equal(half.rate.measured, undefined); assert.ok(half.rate.estimate);
+  // über 100 % (verschiedene Personen je Seite möglich): keine Prozentzahl
+  const over = cohortStats(); over.analytics.click_arrival.push(['2026-11-26', 'm9', 0, 500]);
+  assert.match(harness().render(over), /über 100 %/);
+  const html = harness().render(cohortStats());
+  assert.match(html, /bs-badge meas">gemessen \(Klicktag\)<\/span> 60,0 % \(30 von 50\) Ankünfte mit Tageslabel je Use-Klick/);
 });
 test('Funnel C: Ankunft→Registrierung nur als Schätzung (Zeitfenster), gemessen erst mit Erstkontakt-Tag', () => {
   const s = FM(cohortStats()).stages[3];
   assert.equal(s.rate.measured, undefined); assert.equal(s.rate.estimate.kind, 'estimate');
   assert.equal(s.rate.estimate.from, I.dn('2026-11-10')); assert.equal(s.rate.estimate.num, 17); assert.equal(s.rate.estimate.den, 6 * 12 + 6 * 5);
-  const touched = cohortStats({}, {}, {touch_day_available: true, touch_day_since: '2026-11-25', touch_rows: [['2026-11-25', 'bh-use', 'm1', 'eu', 2, 0, 0], ['2026-11-26', 'x', '', 'eu', 1, 0, 0]]});
-  const m = FM(touched).stages[3].rate;
-  assert.equal(m.estimate, undefined); assert.equal(m.measured.kind, 'cohort'); assert.equal(m.measured.from, I.dn('2026-11-25')); assert.equal(m.measured.num, 2); assert.equal(m.measured.den, 6 * 2);
+  const m = FM(touchedStats()).stages[3].rate;
+  assert.equal(m.estimate, undefined); assert.equal(m.measured.kind, 'cohort'); assert.equal(m.measured.from, I.dn('2026-11-25')); assert.equal(m.measured.num, 7); assert.equal(m.measured.den, 6 * 2);
   const colOnly = FM(cohortStats({}, {}, {touch_day_available: true})).stages[3].rate; assert.ok(colOnly.estimate && !colOnly.measured);
+  // anderer Zeitraum ohne Fensterzelle -> Schätzung; Fenster beginnt vor den Ankünften mit Tageslabel -> nicht gemessen
+  assert.ok(FM(touchedStats(), {range: '7'}).stages[3].rate.estimate);
+  assert.ok(FM(cohortStats({}, {arrival_day_since: '2026-11-26'}, {touch_day_available: true, touch_windows: TW})).stages[3].rate.estimate);
+});
+test('Funnel kleine Zellen: Kontozahl 1–4 nach Erstkontakt-Tag als „<5 von N“ ohne Prozentzahl, auch wenn eine Zahl durchrutscht', () => {
+  const m1 = FM(touchedStats(), {model: 'm1'}).stages[3].rate.measured;
+  assert.equal(m1.num, '<5'); assert.equal(m1.den, 3 * 2); assert.equal(m1.r, null);
+  const unk = FM(touchedStats(), {model: 'unknown'}).stages[3].rate.measured; assert.equal(unk.num, '*'); assert.equal(unk.r, null);
+  const none = FM(touchedStats(), {model: 'm2'}).stages[3].rate.measured; assert.equal(none.num, 0); assert.equal(none.den, 3 * 2); // keine Zelle = 0 Konten
+  const leak = JSON.parse(JSON.stringify(TW)); leak['30'][0][4] = 3; // Collector-Fehler: exakte 3 -> trotzdem „<5“
+  assert.equal(FM(touchedStats(leak)).stages[3].rate.measured.num, '<5');
+  const h = harness(); h.st.model = 'm1'; const html = h.render(touchedStats());
+  assert.match(html, /&lt;5 von 6 Konten mit Erstkontakt-Tag/); assert.ok(!/% \(&lt;5|&lt;5 von 6\)/.test(html));
+  const hid = JSON.parse(JSON.stringify(TW)); hid['30'][1][4] = '*';
+  const h2 = harness(); h2.st.model = 'm1'; assert.match(h2.render(touchedStats(hid)), /verdeckt von 6 \(Schutz kleiner Zellen\)/);
 });
 test('Funnel D: 0 % (0 von N) mit Kohortenalter, 0 von 0 = „noch keine“, Erfassung im Zeitraum -> „seit“', () => {
   const h = harness(); const html = h.render(cohortStats());
@@ -236,6 +262,13 @@ test('Funnel E: Quellen-Sicht mit Kohortenraten, Ankunfts-Badges und Erklärung 
   assert.match(html, /Registrierung vor dem 10\.11\.2026/); assert.match(html, /bs-badge cnt">Zählung/);
   const m1 = I.sourceModel(P, {model: 'm1', region: 'all'}, R30, T26); assert.deepEqual(m1.rows.map(r => r.grp), ['bh-use']);
   assert.equal(I.sourceModel(I.prep(funnelStats()), {model: '', region: 'all'}, R30, T26).avail, false);
+  assert.equal(M.touchMeasured, false); assert.ok(!/Erstkontakt-Tag\)<\/th>/.test(html));
+  // mit Fensterzellen nach Erstkontakt-Tag: gemessene Spalte je Quelle, „<5“ ohne Prozentzahl
+  const T = I.sourceModel(I.prep(touchedStats()), {model: '', region: 'all', range: '30'}, R30, T26);
+  const bhT = T.rows.find(r => r.grp === 'bh-use').touch, xT = T.rows.find(r => r.grp === 'x').touch, dT = T.rows.find(r => r.grp === 'direct').touch;
+  assert.deepEqual([bhT.num, bhT.den, xT.num, xT.den, xT.r, dT.num, dT.den, dT.r], [7, 12, '<5', 10, null, 0, 14, 0]);
+  const th = harness().render(touchedStats());
+  assert.match(th, /Ankunft → Registrierung \(Erstkontakt-Tag\)<\/th>/); assert.match(th, /&lt;5<div class="small">von 10<\/div>/);
 });
 test('Funnel F: jede Rate mit Zähler, Nenner, Zeitraum; Schätzung sichtbar getrennt; kein Inline-JS/Style', () => {
   const html = harness().render(cohortStats());
