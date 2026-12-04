@@ -52,3 +52,14 @@
 .bs-root .legend span{max-width:100%;overflow-wrap:anywhere}
 .bs-time-table th[scope="row"]{font-weight:500}
 .bs-fun .t span{white-space:normal;overflow-wrap:anywhere}
+
+/* Funnel: Art jeder Rate sichtbar (gemessen / Schätzung / Verhältnis / Zählung), nie nur über Farbe */
+.bs-badge{display:inline-block;padding:0 7px;margin-right:2px;border-radius:999px;border:1px solid var(--ring);font-size:11.5px;line-height:18px;font-weight:600;white-space:nowrap;vertical-align:baseline}
+.bs-badge.meas{background:var(--s1-wash);border-color:var(--s1);color:var(--ink)}
+.bs-badge.est{background:transparent;border-style:dashed;border-color:var(--warn-ink);color:var(--warn-ink)}
+.bs-badge.ratio{background:transparent;border-style:dotted;color:var(--muted)}
+.bs-badge.cnt{background:var(--surface-2);color:var(--ink-2)}
+.bs-fun li.bs-step.bs-est .m{color:var(--ink-2)}
+.bs-fun li .bs-part{font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.bs-tbl .bs-badge{margin:2px 0 0 4px}
+@media (forced-colors:active){.bs-badge{border:1px solid CanvasText}}

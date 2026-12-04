@@ -40,3 +40,29 @@ Each source has its own coverage and freshness, and `stats.errors` reports
 failed refreshes. The collector retains the daily aggregates on Sandy and can
 re-serve the last authenticated snapshot after a redeploy. Test the frontend
 with `node --test tests/*.cjs`.
+
+Funnel cohort rates (snapshot fields, all optional; older snapshots degrade to labelled
+estimates and ratios). No click or visitor identifier exists anywhere: the funnel meets
+only through shared labels (UTC day, model, source group). There is no separate browser
+arrival event: an arrival is an existing decisionmodels.io page view whose address carries
+the Use-button labels. `stats.analytics` may
+carry `use_visitors` (`[day, sessions on pages that render a Use link, of which with a
+Use click]`), `click_join` (`[day, click events, click events in a session with a
+pageview]`), `click_arrival` (`[UTC day, model, Use clicks, Use-labelled arrivals]`, both
+sides counted once per Umami session, model and day; the click day is the click's day
+label when it lies within one day of the event, else the event day), `arrivals_est`
+(`[day, model, distinct session+model pairs]`),
+`entries` (`[day, source group, entry sessions]`) and the coverage starts
+`use_visitors_since`, `click_session_since`, `click_day_since`, `use_arrival_since`
+(first deduped Use-labelled arrival), `click_arrival_since` (measured from the day clicks
+join visitor sessions), `entries_since`. A `arrival_day_since` field of older snapshots is
+ignored. `stats.attribution` carries
+account cohorts per source group: `rows` (`[sign-up day, group, model, tier, accounts,
+with first top-up, with first billed request after it]`), `touch_windows` (per dashboard
+range key: `[group, model, from, to, accounts, with first top-up, billed]` summed by
+first-touch day; model `''` is the group total; every account count 1-4 is the string
+`"<5"`, a cell hidden to protect a single `"<5"` sibling is `"*"`), `since`,
+`model_since`, `attribution_since`, `touch_day_available`, `touch_day_since`. Rates are
+labelled measured (same day+model cohort, sessions or accounts), estimate or unconnected
+ratio and always show numerator, denominator and period; a `"<5"` numerator is shown as
+"<5 von N" without a percentage.
