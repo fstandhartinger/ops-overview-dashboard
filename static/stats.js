@@ -645,6 +645,8 @@
         html += `<li><span class="t"><i class="sw" data-c="${color}"></i><span>${esc(s.label)}</span></span><span class="v">${value}</span><span class="m full">${esc(src)}</span>${parts}${extra}${hbar(maxCount > 0 ? s.count / maxCount : 0, color)}</li>`;
       });
       const title = `Funnel: ${sel ? esc(modelLabel(sel)) : 'alle Modelle'}${st.region !== 'all' ? ' · ' + esc(TIER_NAME[st.region]) : ''}`;
+      const fe = stats.analytics && stats.analytics.source_errors && stats.analytics.source_errors.funnel;
+      const failNote = fe ? `<p class="bs-note bs-err">${esc(typeof fe === 'string' ? fe : fe.error || 'Funnel-Kohorten derzeit nicht verfügbar')} · es gilt der letzte gespeicherte Stand</p>` : '';
       const help = `<details class="more"><summary>So lesen</summary><div class="bs-help">`
         + '<p><b>Gemessen</b> heißt: Zähler und Nenner gehören zu denselben Klick-IDs, Sitzungen oder Konten (Kohorte). Ein Use-Klick bekommt eine Klick-ID mit dem Klicktag; jede Ankunft wird je Klick-ID nur einmal gezählt, auch nach Neuladen. Kohorten zählen nach dem Klicktag.</p>'
         + '<p><b>Schätzung</b> heißt: Zählungen aus demselben Zeitfenster, ohne gemeinsame Kennung (vor den Klick-IDs: Ankünfte als eindeutige Paare aus Sitzung und Modell). <b>Verhältnis, nicht verbunden</b>: Klick-Ereignisse je Besuchersitzung, solange Klicks keiner Sitzung zugeordnet sind.</p>'
@@ -653,7 +655,7 @@
       const tableRows = F.stages.map(s => `<tr><th scope="row">${esc(s.label)}</th><td class="r">${s.avail ? num(s.count) : '–'}</td><td>${tableRate(s.rate)}</td></tr>`).join('');
       const table = `<details class="more"><summary>Tabelle anzeigen</summary><div class="tbl-wrap"><table><thead><tr><th>Stufe</th><th class="r">Anzahl</th><th>Zur Vorstufe</th></tr></thead><tbody>${tableRows}</tbody></table></div></details>`;
       return C(stats, ['analytics', 'billing', 'attribution'].filter(k => k !== 'attribution' || stats.attribution || (stats.errors && stats.errors.attribution)),
-        {title, id: 'funnel', sub: `Zeitraum: ${ctx.range.label} · Quellen: ${srcTag('analytics')} und ${P.att ? srcTag('attribution') : srcTag('billing')} (Kohorten)`, body: ctl + `<ul class="rl bs-fun">${html}</ul>` + table + help, cls: 'span2'});
+        {title, id: 'funnel', sub: `Zeitraum: ${ctx.range.label} · Quellen: ${srcTag('analytics')} und ${P.att ? srcTag('attribution') : srcTag('billing')} (Kohorten)`, body: ctl + failNote + `<ul class="rl bs-fun">${html}</ul>` + table + help, cls: 'span2'});
     }
     const BADGE = {cohort: ['meas', 'gemessen'], session: ['meas', 'gemessen'], measured: ['meas', 'gemessen'], estimate: ['est', 'Schätzung'], ratio: ['ratio', 'Verhältnis, nicht verbunden'], count: ['cnt', 'Zählung']};
     const badge = (kind, text) => { const b = BADGE[kind] || BADGE.count; return `<span class="bs-badge ${b[0]}">${esc(text || b[1])}</span>`; };

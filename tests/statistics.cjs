@@ -266,6 +266,8 @@ test('Funnel Fehler: Konto-Kohorten-Ausfall je Quelle sichtbar, übrige Stufen b
   const html = harness().render(st);
   assert.match(html, /Konto-Kohorten: timeout/); assert.match(html, /Quelle Konto-Kohorten liefert gerade keine Daten/);
   assert.match(html, /Besucher auf Seiten mit Use-Link/);
+  const part = cohortStats({}, {source_errors: {funnel: {ok: false, error: 'Funnel-Kohorten aus Umami derzeit nicht verfügbar', as_of: null}}});
+  assert.match(harness().render(part), /Funnel-Kohorten aus Umami derzeit nicht verfügbar · es gilt der letzte gespeicherte Stand/);
   const evil = cohortStats(); evil.attribution.rows.push(['2026-11-25', '<img src=x onerror=alert(1)>', '', 'eu', 1, 0, 0]);
   assert.ok(!/<img/i.test(harness().render(evil)));
 });
