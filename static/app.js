@@ -389,10 +389,19 @@ function renderLineup(data) {
       <tbody>${lineup.map(item => `<tr><td>${esc(item.name)}${item.deprecated ? ' <span class="small">· läuft aus</span>' : ''}</td><td>${esc(item.id)}</td><td>${[item.eu && 'EU', item.global && 'Global'].filter(Boolean).join(' · ') || '–'}</td></tr>`).join('')}</tbody></table></div>` : noData()});
 }
 
+// "hidden blocker in <job> for 1.7 h, no card, owner running: ..." -> ein kurzer deutscher Satz
+function plainFinding(f) {
+  const t = String(f), b = /^hidden blocker in (\S+) for ([\d.]+) h, no card, owner (not running|running)/.exec(t);
+  if (b) return `${b[1]} wartet seit ${num(+b[2], 1)} h ohne Karte an dich${b[3] === 'running' ? '' : ' (Job läuft gerade nicht)'}`;
+  return t.length > 160 ? t.slice(0, 157) + ' …' : t;
+}
+
 function renderMilestones(m) {
   return `<div class="grid g3">${['round2', 'mining_v2', 'reax14'].map(key => {
     const item = m?.[key];
-    return item ? card({title: esc(item.label), sub: esc(item.status), as_of: item.as_of, maxAge: 48 * 60,
+    // Meldungen werden von Hand gepflegt: nach sieben Tagen ausblenden statt Altes zu zeigen.
+    const fresh = item?.as_of && Date.now() - Date.parse(item.as_of) < 7 * 86400000;
+    return fresh ? card({title: esc(item.label), sub: esc(item.status), as_of: item.as_of, maxAge: 48 * 60,
       body: item.starts_at ? `<p class="sub">${new Date(item.starts_at).toLocaleString(LOC, {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC'})} UTC</p>` : noData(item.detail)}) : '';
   }).join('')}</div>`;
 }
@@ -537,7 +546,7 @@ function renderOps() {
     ${renderLoad(o.load)}
     <div class="grid g2">
       ${card({title: `${num(jobs.running)} Agenten-Jobs laufen`, sub: 'Jobs mit aktivem Prozess', as_of: jobs.as_of || m.as_of, maxAge: 45, body: jobRows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Job</th><th>Engine</th><th class="r">seit</th></tr></thead><tbody>${jobRows.slice(0, 8).map(j => `<tr><td>${esc(j.name)}</td><td>${esc(j.engine || '')}</td><td class="r">${j.started ? ago(j.started).replace('vor ', '') : '–'}</td></tr>`).join('')}</tbody></table></div>${jobRows.length > 8 ? `<details class="more"><summary>Alle ${jobRows.length} anzeigen</summary><div class="tbl-wrap"><table><tbody>${jobRows.slice(8).map(j => `<tr><td>${esc(j.name)}</td><td>${esc(j.engine || '')}</td><td class="r">${j.started ? ago(j.started).replace('vor ', '') : '–'}</td></tr>`).join('')}</tbody></table></div></details>` : ''}` : noData('Keine laufenden Jobs gefunden.')})}
-      ${card({title: fuN ? `${fuN} fehlgeschlagene Dienste` : 'Alle Dienste laufen', sub: `Sandy ${num(fu.Sandy)} · LeChonk ${num(fu.LeChonk)} · sandy-prod ${num(fu['sandy-prod'])}`, as_of: h.as_of, maxAge: 90, body: findings.length ? `<ul class="reasons">${findings.slice(0, 6).map(f => `<li><span class="dot warn" aria-hidden="true"></span><span>${esc(f)}</span></li>`).join('')}</ul>` : `<div class="empty"><span class="big" aria-hidden="true">✓</span><span>Keine offenen Befunde.</span></div>`})}
+      ${card({title: fuN ? `${fuN} fehlgeschlagene Dienste` : 'Alle Dienste laufen', sub: `Sandy ${num(fu.Sandy)} · LeChonk ${num(fu.LeChonk)} · sandy-prod ${num(fu['sandy-prod'])}`, as_of: h.as_of, maxAge: 90, body: findings.length ? `<ul class="reasons">${findings.slice(0, 6).map(f => `<li><span class="dot warn" aria-hidden="true"></span><span>${esc(plainFinding(f))}</span></li>`).join('')}</ul>` : `<div class="empty"><span class="big" aria-hidden="true">✓</span><span>Keine offenen Befunde.</span></div>`})}
     </div></section>`;
 }
 

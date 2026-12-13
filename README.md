@@ -2,7 +2,7 @@
 
 Private operations cockpit (code only — no data, no customer information lives in this repository).
 
-- `server.py` — Python stdlib server: password login (signed HttpOnly session cookie, rate-limited), bearer-token
+- `server.py` — Python stdlib server: password login (signed HttpOnly session cookie, valid for a year and renewed daily while in use; `SameSite=Lax` so links from Telegram keep the session; rate-limited), bearer-token
   snapshot ingest (`POST /api/ingest`), authenticated `GET /api/data`, strict CSP (self only).
   `/healthz` answers `ok`, or `ok empty` when no snapshot is loaded yet (so the private collector re-pushes after a redeploy).
 - `static/` — vanilla JS + SVG cockpit: status verdict, KPI strip, sections for money, traffic, capacity, models and operations.

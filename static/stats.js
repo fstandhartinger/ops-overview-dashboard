@@ -200,7 +200,13 @@
     if (P.cohort) for (const r of P.cohort.rows) ms.add(r.model);
     if (P.att) for (const r of P.att.rows) if (r.grp === 'bh-use') ms.add(r.model);
     if (P.ana) for (const r of P.ana.ca) ms.add(r.model);
-    P.modelList = Array.from(ms).sort((x, y) => x.localeCompare(y));
+    // Nur Modelle mit Umsatz oder Anmeldungen in die Auswahl; hunderte fremde Modelle nur mit einzelnen Klicks machen sie unbenutzbar.
+    const main = new Set();
+    if (P.bill) for (const m of P.bill.models.keys()) main.add(m);
+    if (P.cohort) for (const r of P.cohort.rows) main.add(r.model);
+    if (P.att) for (const r of P.att.rows) if (r.grp === 'bh-use') main.add(r.model);
+    main.delete('');
+    P.modelList = Array.from(main.size ? main : ms).filter(Boolean).sort((x, y) => x.localeCompare(y));
     return P;
   }
 

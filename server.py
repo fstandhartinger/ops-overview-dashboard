@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 PASSWORD=os.environ.get('DASH_PASSWORD','');SALT=os.environ.get('DASH_SESSION_SALT','');TOKEN=os.environ.get('DASH_PUSH_TOKEN','')
 if not all((PASSWORD,SALT,TOKEN)):raise SystemExit('DASH_PASSWORD, DASH_SESSION_SALT und DASH_PUSH_TOKEN müssen gesetzt sein.')
-KEY=hashlib.scrypt(PASSWORD.encode(),salt=('dm-overview-session\0'+SALT).encode(),n=2**14,r=8,p=1,dklen=32);AGE=14*86400
+KEY=hashlib.scrypt(PASSWORD.encode(),salt=('dm-overview-session\0'+SALT).encode(),n=2**14,r=8,p=1,dklen=32);AGE=365*86400;RENEW=86400 # stay signed in: a used session is renewed once a day
 STATIC=Path(__file__).parent/'static';LOCK=threading.RLock();FAILURES={};SNAPSHOT={}
 MAX_BODY=8*1024*1024
 DATA=Path(os.environ.get('DASH_DATA_DIR','/data'))
@@ -26,12 +26,18 @@ LOGIN='''<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewpo
 CSS='body{font:18px system-ui;background:#101827;color:#eef3fc;margin:0}main{max-width:420px;margin:15vh auto;padding:24px}input,button{box-sizing:border-box;width:100%;font:inherit;padding:14px;margin:8px 0;border-radius:10px}button{background:#70d5c4;border:0}.masked{-webkit-text-security:disc;text-security:disc;letter-spacing:.12em}'
 def signed_session():
  payload=f'{int(time.time())+AGE}:{secrets.token_hex(16)}'.encode();body=base64.urlsafe_b64encode(payload).decode().rstrip('=');return body+'.'+hmac.new(KEY,body.encode(),hashlib.sha256).hexdigest()
-def valid_session(value):
+def session_cookie(value,age):
+ # Lax, not Strict: links from Telegram or mail are cross-site navigations and a Strict cookie would show the login again.
+ # Every state-changing POST checks the origin itself.
+ return f'dm_session={value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={age}'
+def session_expiry(value):
+ """Expiry of a correctly signed, unexpired session, else 0."""
  try:
   body,sig=value.split('.');want=hmac.new(KEY,body.encode(),hashlib.sha256).hexdigest()
-  if not hmac.compare_digest(sig,want):return False
-  expiry=int(base64.urlsafe_b64decode(body+'='*(-len(body)%4)).decode().split(':')[0]);return time.time()<expiry<=time.time()+AGE+60
- except (ValueError,UnicodeError):return False
+  if not hmac.compare_digest(sig,want):return 0
+  expiry=int(base64.urlsafe_b64decode(body+'='*(-len(body)%4)).decode().split(':')[0]);return expiry if time.time()<expiry<=time.time()+AGE+60 else 0
+ except (ValueError,UnicodeError):return 0
+def valid_session(value):return bool(session_expiry(value))
 class Handler(BaseHTTPRequestHandler):
  server_version='Overview';sys_version='';timeout=15
  def log_message(self,fmt,*args):pass # Never log credentials, headers or snapshot content.
@@ -42,8 +48,12 @@ class Handler(BaseHTTPRequestHandler):
   self.end_headers();self.wfile.write(body)
  def authorized(self):
   try:
-   c=SimpleCookie();c.load(self.headers.get('Cookie',''));return 'dm_session' in c and valid_session(c['dm_session'].value)
+   c=SimpleCookie();c.load(self.headers.get('Cookie',''));self.expiry=session_expiry(c['dm_session'].value) if 'dm_session' in c else 0
+   return bool(self.expiry)
   except Exception:return False
+ def renewal(self):
+  """Set-Cookie header for a session that is in use and older than a day (also moves old 14-day cookies to the new term)."""
+  return {'Set-Cookie':session_cookie(signed_session(),AGE)} if self.expiry<time.time()+AGE-RENEW else {}
  def read_body(self,limit):
   try:n=int(self.headers.get('Content-Length','-1'))
   except ValueError:raise ValueError('Ungültige Länge')
@@ -59,11 +69,11 @@ class Handler(BaseHTTPRequestHandler):
   if not self.authorized():return self.send(200,LOGIN,'text/html; charset=utf-8') if path=='/' else self.send(401,'Bitte anmelden.')
   if path=='/api/data':
    with LOCK:body=json.dumps(SNAPSHOT,ensure_ascii=False,allow_nan=False)
-   return self.send(200,body,'application/json; charset=utf-8')
+   return self.send(200,body,'application/json; charset=utf-8',self.renewal())
   files={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/stats.js':'stats.js','/stats.css':'stats.css'}
   if path in files:
    f=STATIC/files[path];ctype={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[f.suffix]
-   return self.send(200,f.read_bytes(),ctype+'; charset=utf-8')
+   return self.send(200,f.read_bytes(),ctype+'; charset=utf-8',self.renewal() if path=='/' else None)
   self.send(404,'Nicht gefunden.')
  def do_POST(self):
   from urllib.parse import parse_qs
@@ -88,10 +98,10 @@ class Handler(BaseHTTPRequestHandler):
      time.sleep(min(2.0,0.25*n))
      if n>5:return self.send(429,'Zu viele Versuche. Bitte später erneut versuchen.',headers={'Retry-After':'600'})
      return self.send(401,'Zugangscode ungültig.')
-    return self.send(303,headers={'Location':'/','Set-Cookie':f'dm_session={signed_session()}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={AGE}'})
+    return self.send(303,headers={'Location':'/','Set-Cookie':session_cookie(signed_session(),AGE)})
    if path=='/logout':
     if not self.same_origin():return self.send(403,'Ursprung nicht erlaubt.')
-    return self.send(303,headers={'Location':'/','Set-Cookie':'dm_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'})
+    return self.send(303,headers={'Location':'/','Set-Cookie':session_cookie('',0)})
    if path=='/api/ingest':
     auth=self.headers.get('Authorization','')
     if not hmac.compare_digest(auth.encode(),('Bearer '+TOKEN).encode()):return self.send(401,'Nicht autorisiert.')
