@@ -62,4 +62,5 @@
 .bs-fun li.bs-step.bs-est .m{color:var(--ink-2)}
 .bs-fun li .bs-part{font-size:12.5px;color:var(--ink-2);margin-top:2px}
 .bs-tbl .bs-badge{margin:2px 0 0 4px}
+#funnel-consented-arrival .bs-tbl .r{white-space:normal;overflow-wrap:anywhere}
 @media (forced-colors:active){.bs-badge{border:1px solid CanvasText}}

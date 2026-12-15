@@ -720,7 +720,7 @@
       }
       const channels = [['organic_search', 'Organische Suche'], ['no_referrer', 'Ohne übermittelte Verweisinformation']];
       const rows = new Map(arr(source.rows).map(row => [row?.category, row]));
-      const sub = `${dmy(from)}–${dmy(end - 1)} (UTC) · Gesamt über alle Modelle und Regionen · ${srcTag('consented_arrival')}`;
+      const sub = `${dmy(from)}–${dmy(end - 1)} (UTC) · Alle Modelle und Regionen · ${esc(srcInfo.consented_arrival.type)}`;
       const age = Math.floor((nowMs() - end * DAY) / 3600000);
       const cell = row => {
         const status = row?.status;
@@ -740,7 +740,7 @@
         return `${badge('measured')} ${rate > 0 && rate < 0.00005 ? '&lt;0,01 %' : fmtP(rate)} (${num(registrations)} von ${num(visits)})`;
       };
       const table = channels.map(([key, label]) => `<tr><th scope="row">${esc(label)}</th><td class="r">${cell(rows.get(key))}</td></tr>`).join('');
-      const body = `<div class="tbl-wrap"><table class="bs-tbl"><thead><tr><th scope="col">Quelle</th><th scope="col" class="r">Registrierungen je Besuch mit Einwilligung</th></tr></thead><tbody>${table}</tbody></table></div>`
+      const body = `<div class="tbl-wrap"><table class="bs-tbl"><thead><tr><th scope="col">Quelle</th><th scope="col" class="r">Registrierungsrate</th></tr></thead><tbody>${table}</tbody></table></div>`
         + '<p class="bs-note">Die Rate bezieht sich auf Besuche mit Einwilligung. Gezählt werden neue Konten im selben Browser innerhalb von zwei Stunden nach Einwilligung. Ohne Verweisinformation bleibt die Herkunft unbekannt.</p>'
         + (age >= 2 ? `<p class="bs-note">Kohortenalter mindestens ${num(age)} Stunden.</p>` : '');
       return C(stats, ['consented_arrival'], {title, id: 'funnel-consented-arrival', sub, body, cls: 'span2'});
