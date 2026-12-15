@@ -35,10 +35,11 @@
     billing: {name: 'Abrechnung', type: 'System1-Standby in LeChonk'},
     analytics: {name: 'Umami', type: 'Eigene Web-Analytics, Standby'},
     attribution: {name: 'Konto-Kohorten', type: 'System1-Standby, Quelle je Konto'},
+    consented_arrival: {name: 'Optionale Registrierungsmessung', type: 'System1-Standby, Wochensummen'},
     requests: {name: 'VictoriaLogs', type: 'Gateway-Anfragen'},
     gpu: {name: 'VictoriaMetrics', type: 'Gateway-Slot-Messungen und Routing-Register'},
   };
-  const MAXAGE = {billing: 90, analytics: 90, attribution: 90, requests: 90, gpu: 90}; // Minuten bis „veraltet“
+  const MAXAGE = {billing: 90, analytics: 90, attribution: 90, consented_arrival: 90, requests: 90, gpu: 90}; // Minuten bis „veraltet“
   const STAGE_LABEL = {
     visitors: 'Besucher auf JevBench und Benchmark Heaven', clicks: 'Use-Klicks zu decisionmodels.io', arrivals: 'Ankünfte auf decisionmodels.io',
     signups: 'Registrierungen (zugeordnet)', topup: 'Erste Einzahlung', billed: 'Erste Abrechnung',
@@ -657,6 +658,8 @@
       }
       out.push(vb);
       out.push(funnelCard(stats, P, ctx));
+      const signupRates = stats.consented_arrival;
+      if (signupRates || stats.errors?.consented_arrival) out.push(consentedArrivalCard(stats, signupRates));
       out.push(sourceCard(stats, P, ctx));
       return out.join('');
     }
@@ -707,6 +710,40 @@
       if (!(R.den > 0)) return `noch keine ${noun || 'Werte'}${R.kind === 'cohort' ? ' in dieser Kohorte' : ' im Zeitraum'} (0 von 0)`;
       if (R.num > R.den && (R.kind === 'estimate' || R.kind === 'ratio' || R.kind === 'aggregate')) return `${num(R.num)} zu ${num(R.den)} (über 100 %: verschiedene Zählregeln, nicht verbunden)`;
       return `${fmtP(R.r)} (${num(R.num)} von ${num(R.den)})`;
+    }
+    function consentedArrivalCard(stats, source) {
+      const title = 'Registrierungen nach Einwilligung';
+      const unavailable = body => C(stats, ['consented_arrival'], {title, id: 'funnel-consented-arrival', body: noData(body), cls: 'span2'});
+      const from = dn(source?.starts_on), end = dn(source?.ends_before);
+      if (!fin(from) || from !== mondayOf(from) || end !== from + 7) {
+        return unavailable('Keine vollständig erfasste UTC-Woche verfügbar.');
+      }
+      const channels = [['organic_search', 'Organische Suche'], ['no_referrer', 'Ohne übermittelte Verweisinformation']];
+      const rows = new Map(arr(source.rows).map(row => [row?.category, row]));
+      const sub = `${dmy(from)}–${dmy(end - 1)} (UTC) · Alle Modelle und Regionen · ${esc(srcInfo.consented_arrival.type)}`;
+      const age = Math.floor((nowMs() - end * DAY) / 3600000);
+      const cell = row => {
+        const status = row?.status;
+        if (status === 'activation_gap') return 'Erfassung in dieser Woche unvollständig';
+        if (status === 'pending_expiry_or_cleanup' || age < 2) return 'Frist oder Bereinigung läuft';
+        if (status === 'small_cohort') return '&lt;5 Besuche mit Einwilligung';
+        if (status === 'small_nonconversion_count') return 'Verdeckt zum Schutz kleiner Fallzahlen';
+        if (status === 'empty') return 'Keine Besuche mit Einwilligung (0 von 0)';
+        const visits = Number(row?.visits);
+        if (!Number.isSafeInteger(visits) || visits < 5) return 'Keine bestätigten Daten';
+        if (status === 'small_conversion_count' && row.registrations === SMALL) return `&lt;5 von ${num(visits)}`;
+        const registrations = /^\d+$/.test(row?.registrations) ? Number(row.registrations) : NaN;
+        if (status !== 'measured' || !Number.isSafeInteger(registrations)
+            || registrations < 0 || registrations > visits || (registrations > 0 && registrations < 5)
+            || (visits - registrations > 0 && visits - registrations < 5)) return 'Keine bestätigten Daten';
+        const rate = registrations / visits;
+        return `${badge('measured')} ${rate > 0 && rate < 0.00005 ? '&lt;0,01 %' : fmtP(rate)} (${num(registrations)} von ${num(visits)})`;
+      };
+      const table = channels.map(([key, label]) => `<tr><th scope="row">${esc(label)}</th><td class="r">${cell(rows.get(key))}</td></tr>`).join('');
+      const body = `<div class="tbl-wrap"><table class="bs-tbl"><thead><tr><th scope="col">Quelle</th><th scope="col" class="r">Registrierungsrate</th></tr></thead><tbody>${table}</tbody></table></div>`
+        + '<p class="bs-note">Die Rate bezieht sich auf Besuche mit Einwilligung. Gezählt werden neue Konten im selben Browser innerhalb von zwei Stunden nach Einwilligung. Ohne Verweisinformation bleibt die Herkunft unbekannt.</p>'
+        + (age >= 2 ? `<p class="bs-note">Kohortenalter mindestens ${num(age)} Stunden.</p>` : '');
+      return C(stats, ['consented_arrival'], {title, id: 'funnel-consented-arrival', sub, body, cls: 'span2'});
     }
     const ageText = a => (a ? `Kohorte ${a.youngest}–${a.oldest} Tage alt${a.youngest < 30 ? ' (junge Kohorten konvertieren noch)' : ''}` : '');
     function rateLines(s, prev, ctx) {

@@ -66,3 +66,12 @@ first-touch day; model `''` is the group total; every account count 1-4 is the s
 labelled as measured (matched sessions or accounts), aggregate estimates, or unconnected
 ratios and always show numerator, denominator and period; a `"<5"` numerator is shown as
 "<5 von N" without a percentage.
+
+The optional `stats.consented_arrival` source renders the latest fixed UTC reporting
+week for on-site sign-up measurement with consent. It takes `as_of`, `starts_on`,
+`ends_before`, and `rows`. Each row relays `category`, `status`, `visits` and
+`registrations` from the aggregate-only reporting query, retaining its suppression
+markers. The collector supplies one fully covered week only after the expiry sweep
+is confirmed through week end plus two hours. Keep this week outside the dashboard’s
+model, region and rolling range filters. If the collector has no reporting source,
+omit the section. Report read failures as `stats.errors.consented_arrival`.

@@ -143,6 +143,64 @@ function funnelStats(over = {}) {
     analytics: {as_of: asof, dm_since: '2026-10-20', bh_since: '2026-10-20', click_since: '2026-11-01', arrival_since: '2026-11-10', visitors: [['2026-11-20', 100]], funnel: f},
   }, over));
 }
+const optionalArrivalCard = html => html.match(/<article[^>]*id="funnel-consented-arrival"[^>]*>[\s\S]*?<\/article>/)?.[0];
+const optionalArrivalSource = rows => ({
+  as_of: asof, starts_on: '2026-11-16', ends_before: '2026-11-23', rows,
+});
+
+test('optionale Registrierungsmessung zeigt dieselbe feste Woche mit Alter und echter Null', () => {
+  const h = harness();
+  assert.equal(optionalArrivalCard(h.render(funnelStats())), undefined);
+  const stats = funnelStats({consented_arrival: optionalArrivalSource([
+    {category: 'organic_search', status: 'measured', visits: '20', registrations: '0'},
+    {category: 'no_referrer', status: 'measured', visits: '20', registrations: '5'},
+  ])});
+  const shown = optionalArrivalCard(h.render(stats));
+  assert.match(shown, /16\.11\.2026–22\.11\.2026 .*Kohortenalter mindestens 84 Stunden/s);
+  assert.match(shown, /Organische Suche<\/th>.*0 % \(0 von 20\)/);
+  assert.match(shown, /Ohne übermittelte Verweisinformation<\/th>.*25,0 % \(5 von 20\)/);
+  h.st.model = 'm1';
+  h.st.region = 'eu';
+  h.st.ranges.traffic = '7';
+  assert.equal(optionalArrivalCard(h.render(stats)), shown);
+});
+
+test('optionale Registrierungsmessung zeigt keine Rate für gesperrte oder unreife Zellen', () => {
+  const h = harness();
+  const stats = funnelStats({consented_arrival: optionalArrivalSource([
+    {category: 'organic_search', status: 'small_conversion_count', visits: '9', registrations: '<5'},
+    {category: 'no_referrer', status: 'small_nonconversion_count', visits: '*', registrations: '*'},
+  ])});
+  const shown = optionalArrivalCard(h.render(stats));
+  assert.match(shown, /&lt;5 von 9/);
+  assert.match(shown, /Verdeckt zum Schutz kleiner Fallzahlen/);
+  assert.doesNotMatch(shown, / %/);
+  const incomplete = funnelStats({consented_arrival: optionalArrivalSource([
+    {category: 'organic_search', status: 'pending_expiry_or_cleanup', visits: '20', registrations: '5'},
+    {category: 'no_referrer', status: 'pending_expiry_or_cleanup'},
+  ])});
+  const pending = optionalArrivalCard(h.render(incomplete));
+  assert.match(pending, /Frist oder Bereinigung läuft/);
+  assert.doesNotMatch(pending, / %|5 von 20/);
+  const empty = funnelStats({consented_arrival: optionalArrivalSource([
+    {category: 'organic_search', status: 'empty', visits: '0', registrations: '0'},
+    {category: 'no_referrer', status: 'measured', visits: '10', registrations: '3'},
+  ])});
+  const guarded = optionalArrivalCard(h.render(empty));
+  assert.match(guarded, /Keine Besuche mit Einwilligung \(0 von 0\)/);
+  assert.match(guarded, /Keine bestätigten Daten/);
+  assert.doesNotMatch(guarded, / %|3 von 10/);
+});
+
+test('optionale Registrierungsmessung zeigt einen Quellfehler ohne Wochendaten', () => {
+  const h = harness();
+  const stats = funnelStats({errors: {consented_arrival: {error: 'Standby nicht erreichbar'}}});
+  const shown = optionalArrivalCard(h.render(stats));
+  assert.match(shown, /Standby nicht erreichbar/);
+  assert.match(shown, /Keine vollständig erfasste UTC-Woche verfügbar/);
+  assert.doesNotMatch(shown, / %/);
+});
+
 // ---------- Funnel (dm-funnel-measurable-growth): alte Snapshots degradieren, neue Kohortenraten ----------
 const T26 = I.dn('2026-11-26'), R30 = T26 - 29, R7 = T26 - 6;
 const FM = (stats, st = {}, rs = R30) => I.funnelModel(I.prep(stats), Object.assign({model: '', region: 'all', range: '30'}, st), rs, T26);
