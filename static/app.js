@@ -217,7 +217,7 @@ function heatmap(node, cells) {
 }
 
 /* ---------- model colours: fixed by entity, never by rank ---------- */
-const MODEL_ORDER = ['s1-pro', 's1-fast', 's1-vision', 's1-pro-5', 'reax-1.3', 'clef-flash', 'mammoth-1', 'bison-1'];
+const MODEL_ORDER = ['s1-pro', 's1-fast', 's1-vision', 's1-pro-5', 'reax-1.5', 'clef-flash', 'mammoth-1'];
 const modelName = m => ({none: '(ohne Modell)', overloaded: '(abgewiesen: Überlast)', other: 'Sonstige', unknown: '(unbekannt)'})[m] || m;
 const shortNode = n => String(n || '').replace(/^upcloud-fihel2-/, '').replace(/^gpuserverhub-eupl-/, 'kat·').replace(/^euburst-([0-9a-f]{8})[0-9a-f-]*-(\w+)$/, 'burst-$1 ($2)');
 const custLabel = l => String(l || '').replace(/^acct /, 'Konto ');
@@ -291,23 +291,38 @@ function renderMoney() {
   const custCard = card({title: top.length ? `Top-Kunden 30 Tage — ${esc(custLabel(top[0].label))} ${pct(top[0].share, 0)}` : 'Top-Kunden 30 Tage', sub: 'Einzahlungen netto, Anteil an allen Einzahlungen der 30 Tage', as_of: ra, maxAge: 75, body: top.length ? `<div class="bars">${top.map(c => `<div class="bar-row"><span class="bl">${esc(custLabel(c.label))}</span><span class="bv">${eur(c.net)} · ${pct(c.share, 0)}</span>${hbar(c.share)}</div>`).join('')}</div>
       ${rows(r.new_payers).length ? `<details class="more"><summary>Neue Zahler (14 Tage): ${r.new_payers.length}</summary><div class="tbl-wrap"><table><thead><tr><th>Kunde</th><th class="r">Erste Zahlung</th><th class="r">Netto gesamt</th></tr></thead><tbody>${rows(r.new_payers).map(p => `<tr><td>${esc(custLabel(p.label))}</td><td class="r">${new Date(p.first_paid).toLocaleDateString(LOC, {day: 'numeric', month: 'short'})}</td><td class="r">${eur(p.net)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}` : noData()});
   const burn = sp.burn_eur_per_h, allIn = isNum(sp.burn_all_in_eur_per_h) ? sp.burn_all_in_eur_per_h : burn;
+  const stGpu = sp.standing && typeof sp.standing === 'object' ? sp.standing : null;
+  const srGpu = sp.short_rentals && typeof sp.short_rentals === 'object' ? sp.short_rentals : null;
   const dv = S.derived?.spend || {}, trackedDays = tuples(dv.days).filter(x => dv.tracked_since && x[0] >= dv.tracked_since).length;
   const now_ = new Date(), dim = new Date(Date.UTC(now_.getUTCFullYear(), now_.getUTCMonth() + 1, 0)).getUTCDate();
-  const runRateMonth = isNum(allIn) ? allIn * 24 * dim : null;
-  const useDay = isNum(uv.d7) ? uv.d7 / 7 : null, costDay = isNum(allIn) ? allIn * 24 : null;
+  const standingH = stGpu && isNum(stGpu.eur_per_h) ? stGpu.eur_per_h : allIn;
+  const runRateMonth = isNum(standingH) ? standingH * 24 * dim : null;
+  const useDay = isNum(uv.d7) ? uv.d7 / 7 : null, costDay = isNum(standingH) ? standingH * 24 : null;
   const bal = isNum(useDay) && isNum(costDay) ? useDay - costDay : null;
   const runway = sp.upcloud_runway_days;
   const pts = rows(S.history?.points), spanH = pts.length > 1 ? (new Date(pts.at(-1).t) - new Date(pts[0].t)) / 3.6e6 : 0;
-  const spendCard = card({title: isNum(allIn) ? `GPU-Kosten ${eur(allIn, 2)} pro Stunde — bei diesem Tempo ≈ ${eur(runRateMonth, 0)} im Monat` : 'GPU-Kosten', sub: 'Live aus dem Kosten-Monitor (nur gelesen) · nur GPU, ohne CPU-Server, Werbung, Gebühren · USD→EUR fix 1,20', as_of: sa, maxAge: 45, error: sp.ok === false ? sp.error : null, body: `
+  const fxNote = isNum(sp.fx_usd_per_eur)
+    ? `EZB-Kurs 1 € = ${num(sp.fx_usd_per_eur, 4)} $${sp.fx_rate_date ? ' (' + dshort(new Date(sp.fx_rate_date)) + ')' : ''}`
+    : (sp.fx_source ? esc(sp.fx_source) : 'EZB-Kurs');
+  const spendTitle = stGpu && srGpu
+    ? `GPU-Kosten: ${eur(stGpu.eur_per_h, 2)}/h stehend${srGpu.eur_per_h > 0 ? ` + ${eur(srGpu.eur_per_h, 2)}/h Tests` : ' · keine laufenden Tests'}`
+    : (isNum(allIn) ? `GPU-Kosten ${eur(allIn, 2)} pro Stunde — bei diesem Tempo ≈ ${eur(runRateMonth, 0)} im Monat` : 'GPU-Kosten');
+  const catLabel = c => ({standing: 'Stehend', short_rental: 'Kurzzeit / Test', mixed: 'Gemischt'})[c] || '–';
+  const detailRows = stGpu && srGpu
+    ? [...rows(stGpu.providers).map(p => ({...p, cat: 'Stehend'})), ...rows(srGpu.providers).map(p => ({...p, cat: 'Kurzzeit / Test'}))]
+    : rows(sp.by_provider).filter(p => p.eur_per_h > 0 || p.nodes > 0 || p.today_eur > 0).map(p => ({...p, cat: catLabel(p.category)}));
+  const shortJobs = rows(srGpu?.jobs);
+  const spendCard = card({title: spendTitle, sub: `Live aus dem Kosten-Monitor (nur gelesen) · nur GPU, ohne CPU-Server, Werbung, Gebühren · ${fxNote}`, as_of: sa, maxAge: 45, error: sp.ok === false ? sp.error : null, body: `
     <div class="stats">
-      <div class="stat"><div class="s-label">Kosten pro Stunde</div><div class="s-value">${eur(allIn, 2)}</div><div class="s-delta muted">davon Kundenbetrieb ${eur(burn, 2)}, Rest SN92-Prüfer/Forschung</div></div>
-      <div class="stat"><div class="s-label">Heute bisher (UTC)</div><div class="s-value">${eur(sp.today_eur, 0)}</div><div class="s-delta muted">≈ ${eur(costDay, 0)} pro vollem Tag</div></div>
+      ${stGpu ? `<div class="stat"><div class="s-label">Stehende GPUs</div><div class="s-value">${eur(stGpu.eur_per_h, 2)}/h</div><div class="s-delta muted">${num(stGpu.nodes)} Knoten · heute ${eur(stGpu.today_eur, 0)} (Betrieb ${eur(stGpu.prod_eur_per_h, 2)}, Validator ${eur(stGpu.validator_eur_per_h, 2)})</div></div>
+      <div class="stat"><div class="s-label">Kurzzeit- / Test-Mieten</div><div class="s-value">${eur(srGpu?.eur_per_h, 2)}/h</div><div class="s-delta muted">${num(srGpu?.nodes)} aktiv · heute ${eur(srGpu?.today_eur, 0)}</div></div>` : `<div class="stat"><div class="s-label">Kosten pro Stunde</div><div class="s-value">${eur(allIn, 2)}</div><div class="s-delta muted">davon Kundenbetrieb ${eur(burn, 2)}, Rest SN92-Prüfer/Forschung</div></div>`}
+      <div class="stat"><div class="s-label">Gesamt heute (UTC)</div><div class="s-value">${eur(sp.today_eur, 0)}</div><div class="s-delta muted">aktuell ${eur(allIn, 2)}/h · stehend ≈ ${eur(runRateMonth, 0)}/Monat</div></div>
       <div class="stat"><div class="s-label">Monat bisher</div><div class="s-value">${trackedDays >= 3 ? eur(dv.mtd_tracked_eur, 0) : '–'}</div><div class="s-delta muted">${dv.tracked_since ? `erfasst seit ${new Date(dv.tracked_since).toLocaleDateString(LOC, {day: 'numeric', month: 'numeric', timeZone: 'UTC'})} (${trackedDays} Tag${trackedDays === 1 ? '' : 'e'})${trackedDays < 3 ? ' — Wert ab 3 Tagen' : ''}` : 'noch keine Erfassung'}</div></div>
-      <div class="stat"><div class="s-label">Tagesbilanz</div><div class="s-value">${isNum(bal) ? (bal >= 0 ? '+' : '−') + eur(Math.abs(bal), 0) : '–'}</div><div class="s-delta muted">Verbrauch Ø 7 T ${eur(useDay, 0)} − GPU ${eur(costDay, 0)} pro Tag</div></div>
+      <div class="stat"><div class="s-label">Tagesbilanz (stehend)</div><div class="s-value">${isNum(bal) ? (bal >= 0 ? '+' : '−') + eur(Math.abs(bal), 0) : '–'}</div><div class="s-delta muted">Verbrauch Ø 7 T ${eur(useDay, 0)} − stehend ${eur(costDay, 0)} pro Tag</div></div>
       <div class="stat"><div class="s-label">UpCloud-Guthaben</div><div class="s-value">${eur(sp.upcloud_credit_eur, 0)}</div><div class="s-delta ${isNum(runway) && runway < .75 ? 'delta bad' : 'muted'}">${isNum(runway) ? `reicht ${runway < 2 ? nf(0).format(runway * 24) + ' h' : nf(1).format(runway) + ' Tage'} beim jetzigen Verbrauch` : 'Reichweite unbekannt'}</div></div>
       <div class="stat"><div class="s-label">Kosten-Verlauf</div>${spanH >= 24 ? sparkSVG(pts.map(p => p.burn), '--s2') : '<div class="s-value muted">–</div>'}<div class="s-delta muted">${spanH >= 24 ? `Kundenbetrieb €/h, letzte ${nf(0).format(spanH / 24)} Tage` : 'Verlauf erscheint nach 1 Tag Erfassung'}</div></div>
     </div>
-    ${rows(sp.by_provider).length ? `<details class="more"><summary>Nach Anbieter</summary><div class="tbl-wrap"><table><thead><tr><th>Anbieter</th><th class="r">Knoten</th><th class="r">€/h</th></tr></thead><tbody>${rows(sp.by_provider).filter(p => p.eur_per_h > 0 || p.nodes > 0).map(p => `<tr><td>${esc(p.provider)}</td><td class="r">${num(p.nodes)}</td><td class="r">${eur(p.eur_per_h, 2)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`});
+    ${detailRows.length ? `<details class="more"><summary>Nach Typ &amp; Anbieter</summary><div class="tbl-wrap"><table><thead><tr><th>Anbieter</th><th>Typ</th><th class="r">Knoten</th><th class="r">€/h</th><th class="r">Heute</th></tr></thead><tbody>${detailRows.map(p => `<tr><td>${esc(p.provider)}</td><td>${esc(p.cat)}</td><td class="r">${num(p.nodes)}</td><td class="r">${eur(p.eur_per_h, 2)}</td><td class="r">${isNum(p.today_eur) ? eur(p.today_eur, 2) : '–'}</td></tr>`).join('')}</tbody></table></div>${shortJobs.length ? `<div class="tbl-wrap"><table><thead><tr><th>Kurzzeit- / Test-Job (heute)</th><th class="r">Heute</th></tr></thead><tbody>${shortJobs.map(j => `<tr><td>${esc(j.job)}</td><td class="r">${eur(j.today_eur, 2)}</td></tr>`).join('')}</tbody></table></div>` : ''}</details>` : ''}`});
   const hl = isNum(r.d30) ? `${isNum(bal) ? `Pro Tag ${eur(useDay, 0)} Verbrauch gegen ${eur(costDay, 0)} GPU-Kosten. ` : ''}${eur(r.d30, 0)} eingezahlt in 30 Tagen${isNum(focShare) ? `, ${pct(focShare, 0)} von ${FOCUS}` : ''}.` : 'Umsatzdaten fehlen.';
   return `<section class="sec" id="geld"><header><h2>Geld</h2><span class="sec-sum">${esc(hl)}</span></header>
     ${m.error && !d.revenue ? `<p class="err-note">${esc(m.error)}</p>` : ''}
@@ -384,9 +399,13 @@ function renderFleetSources(c) {
 
 function renderLineup(data) {
   const lineup = rows(data?.list);
-  return card({title: 'Jev-compatible Modelle', sub: 'Öffentliches API-Modellverzeichnis von decisionmodels.io', as_of: data?.as_of, maxAge: 30,
-    body: lineup.length ? `<div class="tbl-wrap"><table><thead><tr><th>Modell</th><th>API-ID</th><th>Tarife</th></tr></thead>
-      <tbody>${lineup.map(item => `<tr><td>${esc(item.name)}${item.deprecated ? ' <span class="small">· läuft aus</span>' : ''}</td><td>${esc(item.id)}</td><td>${[item.eu && 'EU', item.global && 'Global'].filter(Boolean).join(' · ') || '–'}</td></tr>`).join('')}</tbody></table></div>` : noData()});
+  const inputLabel = item => (item.image_input === true || arr(item.modalities).includes('image')) ? 'Text + Bild' : 'Text';
+  const retireNote = item => item.deprecated
+    ? ` <span class="small">· läuft aus${item.retires_at ? ' ' + new Date(item.retires_at).toLocaleDateString(LOC, {day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC'}) : ''}</span>`
+    : '';
+  return card({title: 'Jev-compatible Modelle', sub: 'Öffentliches API-Modellverzeichnis von decisionmodels.io (ohne eingestellte Modelle)', as_of: data?.as_of, maxAge: 30,
+    body: lineup.length ? `<div class="tbl-wrap"><table><thead><tr><th>Modell</th><th>API-ID</th><th>Eingabe</th><th>Tarife</th></tr></thead>
+      <tbody>${lineup.map(item => `<tr><td>${esc(item.name)}${retireNote(item)}</td><td>${esc(item.id)}</td><td>${esc(inputLabel(item))}</td><td>${[item.eu && 'EU', item.global && 'Global'].filter(Boolean).join(' · ') || '–'}</td></tr>`).join('')}</tbody></table></div>` : noData()});
 }
 
 // "hidden blocker in <job> for 1.7 h, no card, owner running: ..." -> ein kurzer deutscher Satz
@@ -447,16 +466,43 @@ function renderSN92() {
   const subRows = [];
   if (sub.validator) subRows.push(['Validator', `Block ${num(sub.validator.block)} · v${sub.validator.version || '?'}`]);
   if (sub.weights) subRows.push(['Gewicht Subnetz-Owner (UID ' + (sub.weights.owner_uid ?? '?') + ')', pct(sub.weights.owner_weight, 1)], ['Gewicht Referenzmodell (UID ' + (sub.weights.anchor_uid ?? '?') + ')', pct(sub.weights.anchor_weight, 2)]);
-  rows(sub.engine_tracks?.list).forEach(t => subRows.push([`Engine-Track ${t.track}`, `Spitzenreiter UID ${t.champion_uid ?? '–'}${t.challenger_uid != null ? ' · Herausforderer ' + t.challenger_uid : ''}`]));
-  rows(sub.miner_tracks?.list).forEach(t => { subRows.push([`Miner-Track ${t.track}${sub.miner_tracks?.partial ? ' (Stand unvollständig)' : ''}`, `Spitzenreiter UID ${t.champion_uid ?? '–'}${t.since ? ' seit ' + new Date(t.since).toLocaleDateString(LOC, {day: 'numeric', month: 'short'}) : ''}`]); const b = t.miners_by_status || {}; subRows.push(['Einreichungen', `${num(Object.values(b).reduce((a, x) => a + x, 0))} gesamt · ${num(b.pending_confirm || 0)} in Prüfung · Warteschlange ${num(t.queue_len)}`]); });
-  subRows.push(['Emissionen', sub.emissions?.ok === false ? 'kein aktueller Stand' : '–']);
+  rows(sub.engine_tracks?.list).forEach(t => subRows.push([`Engine-Track ${t.track}`, `Spitzenreiter UID ${t.champion_uid ?? '–'}${isNum(t.score) ? ' · Ratio ' + num(t.score, 2) : ''}${t.challenger_uid != null ? ' · Herausforderer ' + t.challenger_uid : ''}${t.status === 'paused' ? ' · pausiert' : ''}`]));
+  rows(sub.miner_tracks?.list).forEach(t => {
+    const statusNote = t.status === 'paused' ? ' · pausiert' : '';
+    const winNote = t.window ? ` (Stand ${t.window})` : (t.since ? ' seit ' + new Date(t.since).toLocaleDateString(LOC, {day: 'numeric', month: 'short'}) : '');
+    subRows.push([`Miner-Track ${t.track}${sub.miner_tracks?.partial ? ' (Stand unvollständig)' : ''}`, `Spitzenreiter UID ${t.champion_uid ?? '–'}${isNum(t.score) ? ' · Score ' + num(t.score, 2) : ''}${winNote}${statusNote}`]);
+    if (isNum(t.entries_total)) {
+      subRows.push(['Einreichungen', `${num(t.entries_total)} gesamt (${num(t.miners_count)} Miner) · ${num(t.done)} bewertet · Warteschlange ${num(t.queue_len)}`]);
+    } else {
+      const b = t.miners_by_status || {};
+      subRows.push(['Einreichungen', `${num(Object.values(b).reduce((a, x) => a + x, 0))} gesamt · ${num(b.pending_confirm || 0)} in Prüfung · Warteschlange ${num(t.queue_len)}`]);
+    }
+  });
+  const em = sub.emissions;
+  if (em && em.ok !== false && isNum(em.total_alpha_per_tempo)) {
+    subRows.push(['Emissionen (Chain)', `${num(em.total_alpha_per_tempo, 1)} α/Tempo (≈ ${num(em.total_alpha_per_day, 0)} α/Tag${isNum(em.total_tao_per_day) ? ', ≈ ' + num(em.total_tao_per_day, 1) + ' TAO/Tag' : ''}) · ${num(em.active_emitters)} UIDs · Block ${num(em.block)}`]);
+    if (isNum(em.price_tao_per_alpha)) {
+      subRows.push(['Alpha-Kurs · Pool', `${num(em.price_tao_per_alpha, 4)} TAO/α${isNum(em.tao_in) ? ' · Pool ' + num(em.tao_in, 0) + ' TAO' : ''}${isNum(em.miners_alpha_per_day) ? ' · ohne UID 3: ≈ ' + num(em.miners_alpha_per_day, 0) + ' α/Tag' : ''}`]);
+    }
+  } else {
+    subRows.push(['Emissionen', em?.ok === false ? 'kein aktueller Stand' : '–']);
+  }
+  const idxOrder = idx => ({'HF Decision Index': 0, 'Decision Bench': 1, 'AA DI v2': 2})[idx] ?? 9;
+  const rkSorted = rk.slice().sort((a, b) => idxOrder(a.index) - idxOrder(b.index) || (a.rank ?? 999) - (b.rank ?? 999) || String(a.model).localeCompare(String(b.model)));
+  const rkStatus = x => isNum(x.rank)
+    ? `<span class="rank">${num(x.rank)}</span> <span class="muted">/ ${num(x.of)}</span>`
+    : `<span class="muted">${x.status === 'submitted' ? 'eingereicht · nicht gelistet' : x.index.startsWith('AA') ? 'nicht im AA-Abzug' : 'nicht gelistet'}</span>`;
+  const rkSub = x => x.detail
+    ? `${esc(x.index)} · ${esc(x.detail)} · ${x.as_of ? ago(x.as_of) : ''}`
+    : `${esc(x.index)} · Score ${isNum(x.score) ? num(x.score, 1) : '–'} · ${x.as_of ? ago(x.as_of) : ''}`;
+  const subStamps = [sub.validator?.as_of, sub.engine_tracks?.as_of, sub.miner_tracks?.as_of, sub.emissions?.as_of].filter(Boolean).sort();
   return `<section class="sec" id="sn92"><header><h2>SN92 &amp; Modelle</h2><span class="sec-sum">${esc(hl)}</span></header>
     ${sourceNotes({...m, error: null})}
     ${renderMilestones(s.milestones)}
     ${renderLineup(meta('capacity').data?.lineup)}
     <div class="grid g21">
-      ${card({title: 'Unsere Modelle in den Rankings', sub: 'HF Decision Index und AA DI v2 · Nur eigene Modelle · Platz im jeweiligen Index-Abzug · Stand je Zeile', as_of: rk.filter(x => x.as_of).map(x => x.as_of).sort()[0] || m.as_of, maxAge: 60 * 24 * 8, error: m.error, body: rk.length ? `<ul class="rl">${rk.slice().sort((a, b) => (a.index < b.index ? 1 : a.index > b.index ? -1 : 0) || (a.rank ?? 999) - (b.rank ?? 999)).map(x => `<li><span class="t"><span>${esc(x.model)}</span></span><span class="v">${isNum(x.rank) ? `<span class="rank">${num(x.rank)}</span> <span class="muted">/ ${num(x.of)}</span>` : `<span class="muted">${x.index.startsWith('AA') ? 'nicht im AA-Abzug' : 'nicht gelistet'}</span>`}</span><span class="m">${esc(x.index)} · Score ${isNum(x.score) ? num(x.score, 1) : '–'} · ${x.as_of ? ago(x.as_of) : ''}</span><span class="vm">${isNum(x.previous_rank) && isNum(x.rank) ? delta(-x.rank, -x.previous_rank, {abs: true, label: 'Plätze seit ' + (x.previous_as_of ? dshort(new Date(x.previous_as_of)) : 'davor')}) : ''}</span></li>`).join('')}</ul>` : noData()})}
-      ${card({title: 'Subnetz 92', sub: 'Spitzenreiter, Einreichungen und Gewichte (Zahlen ohne Bewertung)', as_of: [sub.validator?.as_of, sub.engine_tracks?.as_of, sub.miner_tracks?.as_of].filter(Boolean).sort()[0] || sub.as_of || m.as_of, maxAge: 60 * 36, body: subRows.length ? `<dl class="kv">${subRows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="sub">Gewichte = Anteil im Gewichtsvektor unseres Validators, keine ausgezahlten Emissionen.</p>` : noData()})}
+      ${card({title: 'Unsere Modelle in den Rankings', sub: 'HF Decision Index, Decision Bench und AA DI v2 · Nur eigene Modelle · Offizielle Seiten · Stand je Zeile', as_of: rk.filter(x => x.as_of).map(x => x.as_of).sort()[0] || m.as_of, maxAge: 60 * 24, error: m.error, body: rkSorted.length ? `<ul class="rl">${rkSorted.map(x => `<li><span class="t"><span>${esc(x.model)}</span></span><span class="v">${rkStatus(x)}</span><span class="m">${rkSub(x)}</span><span class="vm">${isNum(x.previous_rank) && isNum(x.rank) ? delta(-x.rank, -x.previous_rank, {abs: true, label: 'Plätze seit ' + (x.previous_as_of ? dshort(new Date(x.previous_as_of)) : 'davor')}) : ''}</span></li>`).join('')}</ul>` : noData()})}
+      ${card({title: 'Subnetz 92', sub: 'Spitzenreiter, Einreichungen, Gewichte und direkte Chain-Emissionen', as_of: subStamps[0] || sub.as_of || m.as_of, maxAge: 60 * 24, body: subRows.length ? `<dl class="kv">${subRows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="sub">Gewichte = Anteil im Gewichtsvektor unseres Validators; Emissionen direkt von der Finney-Chain (ohne TaoStats).</p>` : noData()})}
     </div></section>`;
 }
 
